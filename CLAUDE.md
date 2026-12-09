@@ -221,7 +221,7 @@ Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei
 | `name` | Pflicht, max. 255 Zeichen |
 | `description` | optional, keine Prüfung, nur trimmen; leer wird `null` |
 | `price` | deutsches Format, durchläuft die fünf Schritte unter „Preise" in der dort festgelegten Reihenfolge |
-| `stock` | Pflicht, Ganzzahl, nicht negativ |
+| `stock` | Pflicht, Ganzzahl, nicht negativ; nur Ziffern, ein Tausenderpunkt wie in `1.000` wird abgelehnt (mehrdeutig); höchstens `MAX_STOCK = 1_000_000`, geprüft vor der Umwandlung in `int`, Meldung `The stock must not exceed 1000000.` |
 | `ean` | optional; wenn vorhanden, genau 13 Ziffern; leer wird `null` |
 | `currency` | optional; genau 3 Buchstaben, geprüft wird nur das Format, keine Liste echter ISO-Codes; wird in Großbuchstaben umgewandelt (`eur` wird `EUR`); leer wird Standard `EUR` |
 | `category` | optional, max. 255 Zeichen; leer wird `null`; eine Kategorie, die noch nicht existiert, wird angelegt (Details unten) |
@@ -233,7 +233,13 @@ Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei
 
 Warum `'de'`: Ohne Sprachangabe ist die Zuordnung in beide Richtungen falsch. „Küche" verliert den Umlaut und landet auf `kuche`, also zusammen mit dem anderen Wort „Kuche", während „Kueche" auf `kueche` bleibt und damit von „Küche" getrennt wird, obwohl es dasselbe Wort ist. Mit `'de'` stimmen beide: „Küche" und „Kueche" ergeben `kueche`, „Kuche" bleibt getrennt.
 
-Jede verletzte Regel erzeugt einen eigenen Eintrag mit `level = 'error'`. Eine Zeile mit mehreren Fehlern zählt in `failed_rows` trotzdem nur einmal (siehe „Eine Zeile kann mehrere Fehler haben").
+Die Obergrenze für `stock` hat dieselbe Begründung wie die beim Preis: Sie ist fachlich gewählt und soll verhindern, dass der Lauf an einem Datenbankfehler zerbricht (`stock` ist `unsignedInteger`).
+
+Je fehlerhaftem Feld entsteht höchstens ein Eintrag mit `level = 'error'`. Eine Zeile kann mehrere Einträge haben, einen je Feld, zählt in `failed_rows` aber nur einmal. Zwei Meldungen zu einem Feld wären dieselbe Ursache in anderen Worten.
+
+**Eine Fehlermeldung nennt Werte immer in dem Format, das dieses Feld akzeptiert.** Beim Preis ist `1.000.000,00` deshalb richtig, bei `stock` wäre es falsch, dort heißt es `1000000`.
+
+**Eigene Prüfungen, kein Laravel-Validator.** `App\Services\ProductRowValidator` prüft die Felder mit eigenem PHP-Code. Gründe: Mehr als die Hälfte der Regeln passt ohnehin nicht in Laravels Standardregeln (Preiskette, `active`, Umwandlung bei `currency`, leer wird `null`). Die Meldungen stehen wörtlich im Code, und die Tests bleiben stabil, wenn Laravel seine Standardtexte ändert. Der Validierer läuft als reiner Unit-Test ohne Anwendungscontainer.
 
 ### Datei und Zeilen
 
@@ -247,7 +253,7 @@ Jede verletzte Regel erzeugt einen eigenen Eintrag mit `level = 'error'`. Eine Z
 
 **Alle Felder werden getrimmt**, nicht nur der Preis, bevor sie validiert werden.
 
-**Eine Zeile kann mehrere Fehler haben.** Alle verletzten Regeln einer Zeile werden protokolliert, nicht nur die erste, damit der Betreiber in einem Durchgang alles sieht. Eine Zeile ohne Preis und mit negativem Bestand erzeugt also zwei Einträge. Für die Zähler gilt trotzdem: **`failed_rows` zählt Zeilen, nicht Fehlereinträge.** Sonst geht die Zählergleichung nicht auf.
+**Eine Zeile kann mehrere Fehler haben.** Alle fehlerhaften Felder einer Zeile werden protokolliert, nicht nur das erste, damit der Betreiber in einem Durchgang alles sieht; je Feld höchstens ein Eintrag (siehe „Feldregeln"). Eine Zeile ohne Preis und mit negativem Bestand erzeugt also zwei Einträge. Für die Zähler gilt trotzdem: **`failed_rows` zählt Zeilen, nicht Fehlereinträge.** Sonst geht die Zählergleichung nicht auf.
 
 ### Doppelte SKUs in derselben Datei
 
@@ -278,6 +284,10 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 **Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik. Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
 
 **CI: PHP 8.4 mit den Erweiterungen `intl`, `mbstring` und `pdo_mysql`, Datenbank MySQL 8 als `services:`-Block mit Healthcheck.** Dieselbe PHP-Version und dieselbe Datenbank wie lokal. Nicht gegen SQLite testen: ein Test, der gegen SQLite grün und gegen MySQL rot ist, ist schlimmer als gar kein Test.
+
+### Ideen für spätere Etappen (noch nicht entschieden, nicht umsetzen)
+
+**Etappe 6: EAN-Prüfziffer.** Heute gilt nur „genau 13 Ziffern“. Idee: Eine falsche Prüfziffer wäre eine `warning`, kein `error`, und die Zeile würde importiert. Lieferantendateien enthalten das oft.
 
 ---
 
@@ -325,7 +335,7 @@ Schritt 4 der Preiskette hat **bewusst keinen regulären Test**. Nach Schritt 2 
 
 **Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
 
-**Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei verletzten Regeln erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · fehlende Kategorie wird angelegt
+**Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei fehlerhaften Feldern erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · ein Feld, das mehrere Regeln verletzt, erzeugt nur einen Eintrag · fehlende Kategorie wird angelegt
 
 **Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9`
 
