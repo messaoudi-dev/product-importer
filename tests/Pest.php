@@ -44,7 +44,7 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+function fixturePath(string $filename): string
 {
-    // ..
+    return __DIR__.'/fixtures/'.$filename;
 }
