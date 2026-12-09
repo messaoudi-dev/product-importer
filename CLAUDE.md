@@ -1,0 +1,308 @@
+<laravel-boost-guidelines>
+=== foundation rules ===
+
+# Laravel Boost Guidelines
+
+## Foundational Context
+
+This application is a Laravel application running on PHP 8.4. Always use the APIs that match the installed major version of each package — do not assume a version.
+
+Before relying on a package's API, confirm its installed version:
+- PHP packages: run `composer show --direct` to list direct dependencies with versions, or `composer show <vendor/package>` for a single package.
+- JS packages: check `package.json` for the installed versions.
+
+## Skills Activation
+
+This project has domain-specific skills available in `**/skills/**`. You MUST activate the relevant skill whenever you work in that domain — don't wait until you're stuck.
+
+## Conventions
+
+- You must follow all existing code conventions used in this application. When creating or editing a file, check sibling files for the correct structure, approach, and naming.
+- Use descriptive names for variables and methods. For example, `isRegisteredForDiscounts`, not `discount()`.
+- Check for existing components to reuse before writing a new one.
+
+## Verification Scripts
+
+- Do not create verification scripts or tinker when tests cover that functionality and prove they work. Unit and feature tests are more important.
+
+## Application Structure & Architecture
+
+- Stick to existing directory structure; don't create new base folders without approval.
+- Do not change the application's dependencies without approval.
+
+## Frontend Bundling
+
+- If a frontend change doesn't show in the UI or you get a "Unable to locate file in Vite manifest" error, run `npm run build` or ask the user to run `npm run dev` or `composer run dev`.
+
+## Documentation Files
+
+- You must only create documentation files if explicitly requested by the user.
+
+=== boost rules ===
+
+# Laravel Boost
+
+## Tools
+
+- Laravel Boost is an MCP server with tools designed specifically for this application. Prefer Boost tools over manual alternatives like shell commands or file reads.
+- Use `database-query` to run read-only queries against the database instead of writing raw SQL in tinker.
+- Use `database-schema` to inspect table structure before writing migrations or models.
+- Use `get-absolute-url` to resolve the correct scheme, domain, and port for project URLs. Always use this before sharing a URL with the user.
+- Use `browser-logs` to read browser logs, errors, and exceptions. Only recent logs are useful, ignore old entries.
+
+## Searching Documentation (IMPORTANT)
+
+- Use `search-docs` before changes that depend on Laravel ecosystem APIs, behavior, configuration, or version-specific syntax. Skip it for copy-only edits and other changes where package documentation is irrelevant. Reuse sufficient results already in context instead of searching again.
+- Pass a `packages` array to scope results when you know which packages are relevant.
+- Use multiple broad, topic-based queries: `['rate limiting', 'routing rate limiting', 'routing']`. Expect the most relevant results first.
+- Do not add package names to queries because package info is already shared. Use `test resource table`, not `filament 4 test resource table`.
+
+### Search Syntax
+
+1. Use words for auto-stemmed AND logic: `rate limit` matches both "rate" AND "limit".
+2. Use `"quoted phrases"` for exact position matching: `"infinite scroll"` requires adjacent words in order.
+3. Combine words and phrases for mixed queries: `middleware "rate limit"`.
+4. Use multiple queries for OR logic: `queries=["authentication", "middleware"]`.
+
+## Project Rules
+
+- This project contains committed, area-grouped rules in `.ai/rules` when that directory exists, including path-scoped framework guidelines under `.ai/rules/boost`. Before you enter plan mode or create/edit any file, you MUST first: open @.ai/rules/index.md (it maps file globs to rule files), read every rule file whose globs cover the path(s) in scope, and run `grep -rin 'keyword' .ai/rules` to catch what a path match alone misses. Do not write code until you have read and are following every matching rule. If `.ai/rules` does not exist, continue without it.
+
+## Artisan
+
+- Run Artisan commands directly via the command line (e.g., `php artisan route:list`). Use `php artisan list` to discover available commands and `php artisan [command] --help` to check parameters.
+- Inspect routes with `php artisan route:list`. Filter with: `--method=GET`, `--name=users`, `--path=api`, `--except-vendor`, `--only-vendor`.
+- Read configuration values using dot notation: `php artisan config:show app.name`, `php artisan config:show database.default`. Or read config files directly from the `config/` directory.
+
+## Tinker
+
+- Execute PHP in app context for debugging and testing code. Do not create models without user approval, prefer tests with factories instead. Prefer existing Artisan commands over custom tinker code.
+- Always use single quotes to prevent shell expansion: `php artisan tinker --execute 'Your::code();'`
+  - Double quotes for PHP strings inside: `php artisan tinker --execute 'User::where("active", true)->count();'`
+
+=== php rules ===
+
+# PHP
+
+- Always use curly braces for control structures, even for single-line bodies.
+- Use PHP 8 constructor property promotion: `public function __construct(public GitHub $github) { }`. Do not leave empty zero-parameter `__construct()` methods unless the constructor is private.
+- Use explicit return type declarations and type hints for all method parameters: `function isAccessible(User $user, ?string $path = null): bool`
+- Use TitleCase for Enum keys: `FavoritePerson`, `BestLake`, `Monthly`.
+- Prefer PHPDoc blocks over inline comments. Only add inline comments for exceptionally complex logic.
+- Use array shape type definitions in PHPDoc blocks.
+
+=== deployments rules ===
+
+# Deployment
+
+- Laravel can be deployed using [Laravel Cloud](https://cloud.laravel.com/), which is the fastest way to deploy and scale production Laravel applications.
+- Activate the `deploying-to-cloud` skill whenever deploying to Laravel Cloud, configuring Cloud environments or resources, using the Cloud CLI, or troubleshooting Cloud deployments.
+
+=== laravel/core rules ===
+
+# Do Things the Laravel Way
+
+- Use `php artisan make:` commands to create new files (i.e. migrations, controllers, models, etc.). You can list available Artisan commands using `php artisan list` and check their parameters with `php artisan [command] --help`.
+- If you're creating a generic PHP class, use `php artisan make:class`.
+- Pass `--no-interaction` to all Artisan commands to ensure they work without user input. You should also pass the correct `--options` to ensure correct behavior.
+
+### Model Creation
+
+- When creating new models, create useful factories and seeders for them too. Ask the user if they need any other things, using `php artisan make:model --help` to check the available options.
+
+## APIs & Eloquent Resources
+
+- For APIs, default to using Eloquent API Resources and API versioning unless existing API routes do not, then you should follow existing application convention.
+
+## URL Generation
+
+- When generating links to other pages, prefer named routes and the `route()` function.
+
+## Testing
+
+- When creating models for tests, use the factories for the models. Check if the factory has custom states that can be used before manually setting up the model.
+- Faker: Use methods such as `$this->faker->word()` or `fake()->randomDigit()`. Follow existing conventions whether to use `$this->faker` or `fake()`.
+- When creating tests, make use of `php artisan make:test [options] {name}` to create a feature test, and pass `--unit` to create a unit test. Most tests should be feature tests.
+
+=== pint/core rules ===
+
+# Laravel Pint Code Formatter
+
+- If you have modified any PHP files, you must run `vendor/bin/pint --dirty --format agent` before finalizing changes to ensure your code matches the project's expected style.
+- Do not run `vendor/bin/pint --test --format agent`, simply run `vendor/bin/pint --format agent` to fix any formatting issues.
+
+=== pest/core rules ===
+
+# Pest
+
+- This project uses Pest. Create tests with `php artisan make:test --pest {name}`.
+- Do not include the test suite directory in `{name}`. Use `SomeFeatureTest`, not `Feature/SomeFeatureTest`.
+- Read the `testing-best-practices` skill for guidance on coverage, naming, structure, dependency isolation, and review.
+- Do not delete tests or test files without approval. They are part of the application.
+
+## Running Tests
+
+- Run the narrowest set of tests that covers the change. Pass a file path or `--filter=testName` to `php artisan test --compact`.
+- Rerun a test after each change to it.
+- Run `vendor/bin/pest` to call the test runner directly. It accepts the same file path and `--filter=testName` arguments.
+
+</laravel-boost-guidelines>
+
+
+# Projektregeln: Produktdaten-Importer
+
+## Projekt
+
+Produktdaten-Importer. Liest eine CSV-Datei mit Produktdaten ein, validiert sie, schreibt gültige Zeilen in die Datenbank und protokolliert fehlerhafte Zeilen, statt den Import abzubrechen.
+
+**Stack:** PHP 8.4, Laravel 13, MySQL 8, Pest, GitHub Actions.
+
+**Datenbank: MySQL 8 lokal und in der CI.** Lokal läuft MySQL 8.0.41 auf **Port 3308**, nicht auf dem üblichen 3306. Von XAMPP wird nur PHP benutzt, der mitgelieferte MariaDB-Dienst bleibt gestoppt. Lokal und CI laufen damit gegen dieselbe Datenbank-Software, und Unterschiede zwischen beiden Umgebungen können keine Testergebnisse verfälschen.
+
+Der Datenbankbenutzer heißt `importer` und hat Rechte ausschließlich auf das Schema `product_importer`. Das ist Absicht: ein Tippfehler in `DB_DATABASE` kann damit keine andere lokale Datenbank beschädigen.
+
+In `.env.example` steht `DB_PORT=3306`, weil das der Standard ist. Die 3308 ist eine Eigenheit dieses Rechners und gehört nur in die lokale `.env`.
+
+Rohes SQL wird vermieden: alles über Eloquent und den Query Builder. Wenn an einer Stelle rohes SQL nötig scheint, erst nachfragen.
+
+---
+
+## Arbeitsweise
+
+**Nach jedem Schritt anhalten.** Einen Schritt umsetzen, Tests lokal laufen lassen, dann stoppen und kurz zusammenfassen: welche Dateien geändert wurden und warum. Nicht selbst committen. Ich prüfe die Änderungen und committe selbst. Erst danach mit dem nächsten Schritt weitermachen.
+
+**Jeder Commit enthält Code und die zugehörigen Tests.** Nie Code ohne Test committen und die Tests später nachziehen.
+
+**Die CI muss nach jeder Etappe grün sein.** Vor dem Abschluss einer Etappe die Tests lokal laufen lassen.
+
+**Kleine Commits, Nachrichten auf Englisch**, Imperativ, eine Sache pro Commit. Beispiele: `add import_runs migration`, `convert German decimal prices to cents`, `fail import run when required column is missing`.
+
+**Erklärbarkeit vor Eleganz.** Wenn eine Stelle nicht in zwei Sätzen erklärbar ist, dann ist die einfachere Lösung die bessere. Bei einer nicht offensichtlichen Entscheidung einen kurzen Kommentar schreiben, der das Warum festhält, nicht das Was.
+
+**Keine zusätzlichen Pakete ohne Rückfrage.** Was Laravel mitbringt, reicht für dieses Projekt.
+
+**Keine Funktionen außerhalb des Umfangs.** Kein Frontend, keine Authentifizierung, keine API, keine Bilder. Wenn etwas fehlt, nachfragen statt ergänzen.
+
+---
+
+## Festgelegte fachliche Entscheidungen
+
+Diese Punkte sind entschieden. Nicht umbauen, auch nicht „verbessern".
+
+### Preise
+
+Gespeichert als `price_cents` (Integer). Der Rohwert durchläuft genau fünf Schritte, in dieser Reihenfolge:
+
+**1. Trimmen.** Leerzeichen am Anfang und Ende entfernen. CSV-Exporte enthalten regelmäßig ein Leerzeichen hinter dem Semikolon; ohne diesen Schritt scheitert Schritt 2 an einem korrekten Preis.
+
+**2. Format prüfen. Nur deutsches Preisformat.** Der getrimmte Rohwert muss auf `^\d{1,3}(\.\d{3})*(,\d{1,2})?$` oder auf `^\d+(,\d{1,2})?$` passen. Passt er auf keins von beiden, ist das ein Fehler mit `field = 'price'` und dem Rohwert in `value`.
+
+Dieser Schritt ist der wichtigste der fünf. Ohne ihn wird `199.90` im englischen Format in Schritt 3 zu `19990` und landet als 19.990 Euro in der Datenbank, stillschweigend und als gültig gemeldet. Ebenso abgelehnt wird `19,999` mit drei Nachkommastellen. Beide Fälle brauchen einen eigenen Test.
+
+**3. Normalisieren.** Tausenderpunkte entfernen, Dezimalkomma durch Punkt ersetzen. Aus `1.299,90` wird `1299.90`.
+
+**4. Validieren.** `numeric`, `min:0` auf dem normalisierten Wert.
+
+**5. In Cent umrechnen.** Immer mit `(int) round($value * 100)`, niemals mit einem Cast: `(int)(19.99 * 100)` ergibt 1998, `round()` ergibt 1999.
+
+### Datei und Zeilen
+
+**Kopfzeile zuerst.** Pflichtspalten sind `sku`, `name`, `price`, `stock`. Fehlt eine davon, wird nichts importiert, der Lauf bekommt `status = 'failed'`, und ein Eintrag mit `row_number = 0` nennt alle fehlenden Spalten auf einmal. Unbekannte Zusatzspalten werden ignoriert und einmal als `warning` mit `row_number = 0` vermerkt. Spaltennamen beim Vergleich trimmen und kleinschreiben.
+
+**BOM zuerst abschneiden.** Vor jedem anderen Schritt. Sonst heißt die erste Spalte `\xEF\xBB\xBFsku` und die Pflichtspaltenprüfung meldet `sku` als fehlend, obwohl sie dasteht.
+
+**Encoding.** Option `--encoding=` mit Standardwert `UTF-8`. Bei `windows-1252` oder `iso-8859-1` beim Lesen mit `mb_convert_encoding` umwandeln.
+
+**Leerzeilen werden übersprungen.** Eine Zeile, die nach dem Trimmen leer ist oder nur aus Trennzeichen besteht, ist keine Datenzeile: sie wird nicht importiert, erzeugt keinen Fehler und zählt nicht in `total_rows`. Fast jede CSV endet mit einem Zeilenumbruch und hat damit eine leere letzte Zeile.
+
+**Alle Felder werden getrimmt**, nicht nur der Preis, bevor sie validiert werden.
+
+**Eine Zeile kann mehrere Fehler haben.** Alle verletzten Regeln einer Zeile werden protokolliert, nicht nur die erste, damit der Betreiber in einem Durchgang alles sieht. Eine Zeile ohne Preis und mit negativem Bestand erzeugt also zwei Einträge. Für die Zähler gilt trotzdem: **`failed_rows` zählt Zeilen, nicht Fehlereinträge.** Sonst geht die Zählergleichung nicht auf.
+
+### Doppelte SKUs in derselben Datei
+
+**Die letzte gültige Zeile gewinnt.** Dazu eine Warnung **pro Überschreibung**, die die überschriebene und die neue Zeilennummer nennt, auf Englisch, zum Beispiel: `SKU-1001 appears more than once (rows 2 and 17); row 17 was kept.`
+
+**Als Dublette zählen nur gültige Zeilen.** Ist die spätere Zeile ungültig, wird sie als `error` protokolliert, und der Wert der früheren gültigen Zeile bleibt in der Datenbank; eine Dubletten-Warnung entsteht dann nicht. Umgekehrt genauso: ist die frühere Zeile ungültig und die spätere gültig, wird die frühere als `error` protokolliert und die spätere ganz normal importiert, ebenfalls ohne Dubletten-Warnung. Beide Richtungen brauchen einen eigenen Test.
+
+Zeilen innerhalb eines Blocks nacheinander mit `updateOrCreate` verarbeiten, nicht als Massen-`upsert`, damit das Verhalten im Code steht und nicht von der Datenbank abhängt. Die Erkennung muss über Blockgrenzen hinweg funktionieren: dafür während des Laufs eine Zuordnung SKU zu der **zuletzt übernommenen** Zeilennummer im Speicher halten, nicht zur ersten. Jede Überschreibung erzeugt eine eigene Warnung mit der überschriebenen und der neuen Zeile. Kommt eine SKU in den Zeilen 2, 5 und 9 vor, entstehen zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2`.
+
+Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst nebenbei den gemischten Fall: ist Zeile 5 ungültig, bleibt im Speicher die 2 stehen, und die Warnung für Zeile 9 meldet richtig `rows 2 and 9`.
+
+### Fehler gegen Warnung
+
+`import_errors.level` ist `error` (Zeile verworfen) oder `warning` (Zeile übernommen, aber erwähnenswert). Einzelne fehlerhafte Zeilen setzen den Lauf nicht auf `failed`.
+
+### Rückgabewerte des Artisan-Befehls
+
+**0**, wenn der Lauf ordnungsgemäß zu Ende gegangen ist, auch wenn dabei Zeilen abgelehnt wurden. Die abgelehnten Zeilen stehen in der Zusammenfassung und in `import_errors`.
+
+**Ungleich 0** nur, wenn der Lauf auf `status = 'failed'` endet: fehlende Pflichtspalte, Datei nicht lesbar, unerwartete Ausnahme.
+
+### Weitere Festlegungen
+
+**Spaltenname `field`, nicht `column`.** `COLUMN` ist in MySQL reserviert. Ebenso `rank`, `groups`, `system` vermeiden.
+
+**Blockgröße 500.** Datei zeilenweise lesen, in Blöcken verarbeiten, damit 100.000 Zeilen nicht den Speicher sprengen.
+
+**Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik. Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
+
+**CI: PHP 8.4 mit den Erweiterungen `intl`, `mbstring` und `pdo_mysql`, Datenbank MySQL 8 als `services:`-Block mit Healthcheck.** Dieselbe PHP-Version und dieselbe Datenbank wie lokal. Nicht gegen SQLite testen: ein Test, der gegen SQLite grün und gegen MySQL rot ist, ist schlimmer als gar kein Test.
+
+---
+
+## Datenmodell
+
+`categories`: id, name, slug (unique), timestamps
+
+`products`: id, sku (unique), name, description, price_cents, currency (Standard EUR), stock, ean, category_id, active, timestamps
+
+`import_runs`: id, filename, status (pending/running/completed/failed), total_rows, imported_rows, failed_rows, overwritten_rows, warning_count, started_at, finished_at, timestamps
+
+`import_errors`: id, import_run_id, row_number, field, value, level (error/warning), message, timestamps
+
+### Wie gezählt wird
+
+**Die Gleichung muss immer aufgehen:**
+
+```
+total_rows = imported_rows + failed_rows + overwritten_rows
+```
+
+Alle vier Werte zählen **Zeilen**, nicht Einträge in `import_errors`. Eine Zeile mit drei Fehlern erzeugt drei Einträge, erhöht `failed_rows` aber um eins.
+
+`total_rows` zählt gelesene Datenzeilen ohne Kopfzeile und ohne Leerzeilen.
+
+Wird eine Zeile überschrieben, wechselt sie von `imported_rows` nach `overwritten_rows`: `imported_rows` um eins verringern, `overwritten_rows` um eins erhöhen, dann die neue Zeile wie gewohnt als importiert zählen. `imported_rows` zählt also nur Zeilen, deren Wert am Ende in der Datenbank steht.
+
+`overwritten_rows` betrifft nur Dubletten innerhalb einer Datei. Ein Produkt aus einem früheren Lauf zu aktualisieren zählt als `imported_rows`, nicht als Überschreibung.
+
+`warning_count` ist die Anzahl der Einträge mit `level = 'warning'` zu diesem Lauf, also Überschreibungen plus die eventuelle Warnung zu unbekannten Spalten. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
+
+Spalten- und Klassennamen auf Englisch. Fehlermeldungen in `import_errors.message` ebenfalls auf Englisch.
+
+---
+
+## Tests
+
+Zielmarke 25 bis 40 Tests. Jede der folgenden Situationen braucht einen eigenen Test:
+
+**Preis:** `19,99` ergibt 1999 Cent · `1.299,00` ergibt 129900 Cent · `199.90` im englischen Format wird abgelehnt und nicht als 19990 importiert · `19,999` mit drei Nachkommastellen wird abgelehnt · `" 199,90 "` mit Leerzeichen wird akzeptiert · `abc` wird abgelehnt
+
+**Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
+
+**Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei verletzten Regeln erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · fehlende Kategorie wird angelegt
+
+**Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9`
+
+**Zähler:** die Gleichung `total_rows = imported_rows + failed_rows + overwritten_rows` geht für die Dublettendatei auf · `warning_count` entspricht der Anzahl der `warning`-Einträge
+
+**Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`)
+
+Testdateien unter `tests/fixtures/`: gültig, fehlerhafte Zeilen, doppelte SKUs (mit einer SKU, die dreimal vorkommt), fehlende Pflichtspalte, mit BOM, in Windows-1252, mit englischem Preisformat.
+
+---
+
+## Sicherheit
+
+Keine `.env` im Repository, nur `.env.example`. Keine Zugangsdaten, keine Schlüssel, keine echten Kundendaten in Testdateien. `.env` steht in `.gitignore`.
