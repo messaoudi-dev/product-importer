@@ -195,15 +195,45 @@ Gespeichert als `price_cents` (Integer). Der Rohwert durchläuft genau fünf Sch
 
 **1. Trimmen.** Leerzeichen am Anfang und Ende entfernen. CSV-Exporte enthalten regelmäßig ein Leerzeichen hinter dem Semikolon; ohne diesen Schritt scheitert Schritt 2 an einem korrekten Preis.
 
-**2. Format prüfen. Nur deutsches Preisformat.** Der getrimmte Rohwert muss auf `^\d{1,3}(\.\d{3})*(,\d{1,2})?$` oder auf `^\d+(,\d{1,2})?$` passen. Passt er auf keins von beiden, ist das ein Fehler mit `field = 'price'` und dem Rohwert in `value`.
+**2. Format prüfen. Nur deutsches Preisformat.** Der getrimmte Rohwert muss auf `^\d{1,3}(\.\d{3})*(,\d{1,2})?$` oder auf `^\d+(,\d{1,2})?$` passen. Passt er auf keins von beiden, ist das ein Fehler mit `field = 'price'` und dem Rohwert in `value`. Vorher wird auf leer geprüft: Ein leerer Preis bekommt die Meldung `The price is required.` statt der irreführenden Formatmeldung.
 
 Dieser Schritt ist der wichtigste der fünf. Ohne ihn wird `199.90` im englischen Format in Schritt 3 zu `19990` und landet als 19.990 Euro in der Datenbank, stillschweigend und als gültig gemeldet. Ebenso abgelehnt wird `19,999` mit drei Nachkommastellen. Beide Fälle brauchen einen eigenen Test.
 
 **3. Normalisieren.** Tausenderpunkte entfernen, Dezimalkomma durch Punkt ersetzen. Aus `1.299,90` wird `1299.90`.
 
-**4. Validieren.** `numeric`, `min:0` auf dem normalisierten Wert.
+**4. Validieren.** `numeric`, `min:0` auf dem normalisierten Wert. Das ist eine **Invariantenprüfung, keine Datenprüfung**: Nach Schritt 2 kann sie mit keiner Eingabe fehlschlagen. Schlägt sie doch zu, widersprechen sich Regex und Nachprüfung. Das ist ein Fehler im Code und nicht in der Datei, deshalb wirft sie `LogicException` und nicht `InvalidArgumentException` (gleiche Trennung wie bei `ProductCsvReader::rows()`).
 
 **5. In Cent umrechnen.** Immer mit `(int) round($value * 100)`, niemals mit einem Cast: `(int)(19.99 * 100)` ergibt 1998, `round()` ergibt 1999.
+
+Nach der Umrechnung gilt die **Obergrenze `MAX_PRICE_CENTS = 100_000_000`**, also 1.000.000,00 Euro. Darüber ist es ein Fehler mit der Meldung `The price must not exceed 1.000.000,00.` Die Grenze ist fachlich und nicht technisch gewählt. Sie soll keine Tippfehler abfangen, denn die häufigsten liegen darunter. Sie soll nur verhindern, dass der Lauf an einem Datenbankfehler zerbricht (`price_cents` ist `unsignedInteger`). `unsignedBigInteger` würde die Wand nur weiter nach hinten schieben, ohne eine verständliche Meldung zu liefern.
+
+### Feldregeln
+
+Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei und Zeilen").
+
+**Leitsatz: normalisieren, was eindeutig ist, ablehnen, was mehrdeutig ist.** Deshalb wird `eur` zu `EUR` normalisiert, `199.90` aber abgelehnt.
+
+**Ein leeres optionales Feld wird `null`, nicht `""`.** Sonst hat „nicht gesetzt" zwei Darstellungen. Ausnahmen sind `currency` und `active`: Leer bekommen sie ihren Standardwert.
+
+| Feld | Regel |
+|---|---|
+| `sku` | Pflicht, max. 64 Zeichen |
+| `name` | Pflicht, max. 255 Zeichen |
+| `description` | optional, keine Prüfung, nur trimmen; leer wird `null` |
+| `price` | deutsches Format, durchläuft die fünf Schritte unter „Preise" in der dort festgelegten Reihenfolge |
+| `stock` | Pflicht, Ganzzahl, nicht negativ |
+| `ean` | optional; wenn vorhanden, genau 13 Ziffern; leer wird `null` |
+| `currency` | optional; genau 3 Buchstaben, geprüft wird nur das Format, keine Liste echter ISO-Codes; wird in Großbuchstaben umgewandelt (`eur` wird `EUR`); leer wird Standard `EUR` |
+| `category` | optional, max. 255 Zeichen; leer wird `null`; eine Kategorie, die noch nicht existiert, wird angelegt (Details unten) |
+| `active` | optional; wahr sind `1`, `true`, `ja`, `yes`, falsch sind `0`, `false`, `nein`, `no`, Groß- und Kleinschreibung egal; leer wird Standard `true` ohne Fehler; jeder andere Wert ist ein Fehler, die Zeile wird abgelehnt |
+
+`active` entscheidet über die Sichtbarkeit im Shop, deshalb ist Raten hier gefährlicher als Ablehnen.
+
+**Kategorien werden über den Slug gefunden, nicht über den Namen.** Der Slug entsteht mit `Str::slug($name, '-', 'de')`. Gibt es den Slug schon, wird die vorhandene Kategorie verwendet. Weicht der Name ab, bleibt der alte Name, die Zeile wird normal importiert, und es entsteht eine `warning` mit beiden Schreibweisen, zum Beispiel: `Category "Kueche" matched existing category "Küche" (slug kueche); the existing name was kept.`
+
+Warum `'de'`: Ohne Sprachangabe ist die Zuordnung in beide Richtungen falsch. „Küche" verliert den Umlaut und landet auf `kuche`, also zusammen mit dem anderen Wort „Kuche", während „Kueche" auf `kueche` bleibt und damit von „Küche" getrennt wird, obwohl es dasselbe Wort ist. Mit `'de'` stimmen beide: „Küche" und „Kueche" ergeben `kueche`, „Kuche" bleibt getrennt.
+
+Jede verletzte Regel erzeugt einen eigenen Eintrag mit `level = 'error'`. Eine Zeile mit mehreren Fehlern zählt in `failed_rows` trotzdem nur einmal (siehe „Eine Zeile kann mehrere Fehler haben").
 
 ### Datei und Zeilen
 
@@ -277,7 +307,9 @@ Wird eine Zeile überschrieben, wechselt sie von `imported_rows` nach `overwritt
 
 `overwritten_rows` betrifft nur Dubletten innerhalb einer Datei. Ein Produkt aus einem früheren Lauf zu aktualisieren zählt als `imported_rows`, nicht als Überschreibung.
 
-`warning_count` ist die Anzahl der Einträge mit `level = 'warning'` zu diesem Lauf, also Überschreibungen plus die eventuelle Warnung zu unbekannten Spalten. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
+`warning_count` ist die Anzahl aller Einträge mit `level = 'warning'` zu diesem Lauf, zum Beispiel Überschreibungen, unbekannte Spalten und abweichende Kategorienamen. Die Definition ist die Regel, die Aufzählung nur ein Beispiel. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
+
+`warning_count` zählt **Einträge, nicht Zeilen**, anders als die anderen vier Zähler. Deshalb ist er bewusst nicht Teil der Zählergleichung.
 
 Spalten- und Klassennamen auf Englisch. Fehlermeldungen in `import_errors.message` ebenfalls auf Englisch.
 
@@ -285,9 +317,11 @@ Spalten- und Klassennamen auf Englisch. Fehlermeldungen in `import_errors.messag
 
 ## Tests
 
-Zielmarke 25 bis 40 Tests. Jede der folgenden Situationen braucht einen eigenen Test:
+Jede Regel in dieser Datei hat einen Test. Die Gesamtzahl ist das Ergebnis, nicht das Ziel. Jede der folgenden Situationen braucht einen eigenen Test:
 
-**Preis:** `19,99` ergibt 1999 Cent · `1.299,00` ergibt 129900 Cent · `199.90` im englischen Format wird abgelehnt und nicht als 19990 importiert · `19,999` mit drei Nachkommastellen wird abgelehnt · `" 199,90 "` mit Leerzeichen wird akzeptiert · `abc` wird abgelehnt
+**Preis:** `19,99` ergibt 1999 Cent · `1.299,00` ergibt 129900 Cent · `199.90` im englischen Format wird abgelehnt und nicht als 19990 importiert · `19,999` mit drei Nachkommastellen wird abgelehnt · `" 199,90 "` mit Leerzeichen wird akzeptiert · `abc` wird abgelehnt · `0,00` ergibt 0 Cent · ein leerer Preis wird mit `The price is required.` abgelehnt · ein Preis über der Obergrenze wird abgelehnt
+
+Schritt 4 der Preiskette hat **bewusst keinen regulären Test**. Nach Schritt 2 kann er mit keiner Eingabe fehlschlagen, weil beide Regex-Ausdrücke nur Ziffern, Punkt und Komma zulassen. Geprüft wird er per Mutationstest: Regex vorübergehend um ein Minuszeichen erweitern, `-5,00` durchschicken, `LogicException` erwarten, Änderung zurücknehmen. Das ist keine Lücke.
 
 **Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
 
@@ -295,7 +329,7 @@ Zielmarke 25 bis 40 Tests. Jede der folgenden Situationen braucht einen eigenen 
 
 **Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9`
 
-**Zähler:** die Gleichung `total_rows = imported_rows + failed_rows + overwritten_rows` geht für die Dublettendatei auf · `warning_count` entspricht der Anzahl der `warning`-Einträge
+**Zähler:** die Gleichung `total_rows = imported_rows + failed_rows + overwritten_rows` geht für die Dublettendatei auf · nach einem Lauf entspricht `warning_count` der Anzahl der Einträge mit `level = 'warning'` zu diesem Lauf (eine Zahl, die wiederholt, was schon in einer Tabelle steht, läuft sonst auseinander)
 
 **Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`)
 
