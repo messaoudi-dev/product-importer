@@ -207,7 +207,7 @@ Dieser Schritt ist der wichtigste der fünf. Ohne ihn wird `199.90` im englische
 
 ### Datei und Zeilen
 
-**Kopfzeile zuerst.** Pflichtspalten sind `sku`, `name`, `price`, `stock`. Fehlt eine davon, wird nichts importiert, der Lauf bekommt `status = 'failed'`, und ein Eintrag mit `row_number = 0` nennt alle fehlenden Spalten auf einmal. Unbekannte Zusatzspalten werden ignoriert und einmal als `warning` mit `row_number = 0` vermerkt. Spaltennamen beim Vergleich trimmen und kleinschreiben.
+**Kopfzeile zuerst.** Pflichtspalten sind `sku`, `name`, `price`, `stock`. Fehlt eine davon, wird nichts importiert, der Lauf bekommt `status = 'failed'`, und ein Eintrag mit `line_number = 0` nennt alle fehlenden Spalten auf einmal. Unbekannte Zusatzspalten werden ignoriert und einmal als `warning` mit `line_number = 0` vermerkt. Spaltennamen beim Vergleich trimmen und kleinschreiben.
 
 **BOM zuerst abschneiden.** Vor jedem anderen Schritt. Sonst heißt die erste Spalte `\xEF\xBB\xBFsku` und die Pflichtspaltenprüfung meldet `sku` als fehlend, obwohl sie dasteht.
 
@@ -259,7 +259,7 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 
 `import_runs`: id, filename, status (pending/running/completed/failed), total_rows, imported_rows, failed_rows, overwritten_rows, warning_count, started_at, finished_at, timestamps
 
-`import_errors`: id, import_run_id, row_number, field, value, level (error/warning), message, timestamps
+`import_errors`: id, import_run_id, line_number, field, value, level (error/warning), message, timestamps
 
 ### Wie gezählt wird
 
