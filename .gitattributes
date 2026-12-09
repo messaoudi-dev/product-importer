@@ -6,6 +6,9 @@
 *.md diff=markdown
 *.php diff=php
 
+# Test files must keep their exact bytes (BOM, Windows-1252, CRLF), or the tests check something else in CI.
+/tests/fixtures/** -text
+
 /.github export-ignore
 CHANGELOG.md export-ignore
 .styleci.yml export-ignore
