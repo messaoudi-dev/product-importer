@@ -199,6 +199,17 @@ it('keeps an absolute path as it is', function () {
     expect(app(ProductImporter::class)->createRun($path)->filename)->toBe($path);
 });
 
+it('returns a run with all counters at 0, not missing, when it fails before reading any row', function () {
+    // Deliberately without fresh(): callers like the Artisan command use the returned run as it is.
+    $run = importFile(fixturePath('products_missing_columns.csv'));
+
+    expect($run->total_rows)->toBe(0)
+        ->and($run->imported_rows)->toBe(0)
+        ->and($run->failed_rows)->toBe(0)
+        ->and($run->overwritten_rows)->toBe(0)
+        ->and($run->warning_count)->toBe(0);
+});
+
 it('creates a pending run that has not started yet', function () {
     $run = app(ProductImporter::class)->createRun(fixturePath('products_valid.csv'))->fresh();
 

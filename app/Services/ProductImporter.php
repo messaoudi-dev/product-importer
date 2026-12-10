@@ -82,15 +82,18 @@ class ProductImporter
     public function createRun(string $path): ImportRun
     {
         $absolutePath = $this->absolutePath($path);
+        $isTooLong = mb_strlen($absolutePath) > self::MAX_FILENAME_LENGTH;
 
-        if (mb_strlen($absolutePath) <= self::MAX_FILENAME_LENGTH) {
-            return ImportRun::create(['filename' => $absolutePath, 'status' => ImportStatus::Pending]);
+        // refresh() loads the database defaults, so the returned run has its counters at 0 instead of missing.
+        $run = ImportRun::create([
+            'filename' => $isTooLong ? $this->fitIntoFilenameColumn($absolutePath) : $absolutePath,
+            'status' => ImportStatus::Pending,
+        ])->refresh();
+
+        if (! $isTooLong) {
+            return $run;
         }
 
-        $run = ImportRun::create([
-            'filename' => $this->fitIntoFilenameColumn($absolutePath),
-            'status' => ImportStatus::Pending,
-        ]);
         $this->addFileError($run, 'The file path must not exceed 255 characters.', $absolutePath);
 
         return $this->finish($run, ImportStatus::Failed);
