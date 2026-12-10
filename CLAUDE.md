@@ -281,13 +281,25 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 
 **Eine Transaktion je Block von 500 Zeilen.** Darin stehen die Produkte, neu angelegte Kategorien, die Einträge in `import_errors` und die Zähler des Laufs für diesen Block. Das ist **kein Alles-oder-nichts**: Bricht der Lauf ab, wird nur der laufende Block zurückgenommen. Was frühere Blöcke übernommen haben, bleibt auch bei `status = 'failed'` in der Datenbank, und die gespeicherten Zähler gehören genau zu diesen Blöcken. Die Zählergleichung geht damit auch für einen abgebrochenen Lauf auf.
 
-**Unerwartete Ausnahmen.** `ProductImporter` fängt `Throwable`, setzt den Lauf auf `failed`, schreibt die Meldung als `error` mit `line_number = 0`, meldet die Ausnahme mit `report()` und gibt den Lauf zurück, statt weiterzuwerfen. Sonst würde die Warteschlange den Job wiederholen und jedes Mal einen neuen Lauf anlegen.
+**Unerwartete Ausnahmen.** `ProductImporter` fängt `Throwable`, setzt den Lauf auf `failed`, schreibt die Meldung als `error` mit `line_number = 0`, meldet die Ausnahme mit `report()` und gibt den Lauf zurück, statt weiterzuwerfen. Ein gescheiterter Import ist ein Ergebnis und kein gescheiterter Job: Eine Wiederholung durch die Warteschlange hilft bei einer fehlenden Spalte nicht und würde auf den Zählerständen des ersten Versuchs weiterzählen.
 
 Der Eintrag für Zeile 0 und der Status `failed` werden **außerhalb der Transaktion** geschrieben, erst nach dem Rollback. Innerhalb würde der Rollback sie mitnehmen, und der Lauf stünde auf `failed`, ohne dass irgendwo steht, warum.
 
 **`report()` nur bei unerwarteten Ausnahmen**, also nur im `catch (Throwable)`. Erwartete Betriebsfehler wie ein falscher oder zu langer Pfad, eine nicht lesbare Datei, ein unbekanntes Encoding oder eine fehlende Pflichtspalte landen als `error` in Zeile 0 und gehen **nicht** ins Log. Grund: Das Log ist für Dinge da, die ein Entwickler ansehen muss. Ein Tippfehler im Dateinamen gehört in den Importbericht, nicht in den Posteingang der Entwickler. Es ist dieselbe Trennung wie zwischen `LogicException` und `InvalidArgumentException`, nur eine Ebene höher.
 
-**Jede Spalte, in die geschrieben wird, ist geschützt.** Das gilt auch für `import_runs.filename` (`string(255)`). Ist der übergebene Pfad länger als 255 Zeichen, gemessen mit `mb_strlen` wie bei den Feldregeln, endet `import()` sofort mit `failed` und einem `error` in Zeile 0, ohne die Datei zu öffnen. In `filename` steht dann `...` plus die **letzten** 252 Zeichen des Pfades, zusammen genau 255 Zeichen. Der vollständige Pfad steht in `value` des Eintrags (`text`). Warum das Ende: Der Anfang eines langen Pfades sind Verzeichnisse, die Information steht am Ende im Dateinamen. Warum `...`: Ein abgeschnittener Pfad ohne Kennzeichen sieht aus wie ein echter Pfad. Lieber ein Wert, dem man ansieht, dass er unvollständig ist, als einer, der falsch ist und richtig aussieht.
+**Absolute Pfade.** Am Anfang von `createRun()`, vor der Längenprüfung, wird ein relativer Pfad mit dem aktuellen Arbeitsverzeichnis zu einem absoluten ergänzt, ohne `realpath()`: Das liefert für eine fehlende Datei `false`, und dann gäbe es nichts mehr, was man in den Bericht schreiben könnte. In `filename` steht damit der **absolute** Pfad, nicht der übergebene. Grund: Ein Queue-Worker läuft nicht unbedingt im selben Verzeichnis wie der Befehl, ein relativer Pfad würde dort ins Leere zeigen. Die Umwandlung steht im Service und nicht im Befehl, damit es nur einen Weg in den Importer gibt. Auch ein direkter Aufruf von `import()` bekommt sie.
+
+**Jede Spalte, in die geschrieben wird, ist geschützt.** Das gilt auch für `import_runs.filename` (`string(255)`). Ist der absolute Pfad länger als 255 Zeichen, gemessen mit `mb_strlen` wie bei den Feldregeln, endet der Lauf sofort mit `failed` und einem `error` in Zeile 0, ohne die Datei zu öffnen. In `filename` steht dann `...` plus die **letzten** 252 Zeichen des Pfades, zusammen genau 255 Zeichen. Der vollständige Pfad steht in `value` des Eintrags (`text`). Warum das Ende: Der Anfang eines langen Pfades sind Verzeichnisse, die Information steht am Ende im Dateinamen. Warum `...`: Ein abgeschnittener Pfad ohne Kennzeichen sieht aus wie ein echter Pfad. Lieber ein Wert, dem man ansieht, dass er unvollständig ist, als einer, der falsch ist und richtig aussieht.
+
+### Artisan-Befehl
+
+```
+products:import {file} {--encoding=UTF-8} {--queue}
+```
+
+Der Befehl prüft weder Datei noch Encoding selbst. Beides prüft der Importer, und ein Fehler endet wie jeder andere Betriebsfehler als `failed` mit einem Eintrag in Zeile 0. Sonst gäbe es für denselben Fehler zwei Wege.
+
+**Zusammenfassung.** Am Ende gibt der Befehl eine Statuszeile mit Laufnummer und Pfad aus, dann die fünf Zähler, dann höchstens **10 Einträge** aus `import_errors`. Sortiert wird **erst nach Level (`error` vor `warning`), dann nach Zeilennummer**. Gibt es mehr, folgt `... and N more entries in import_errors for run #X.` Grund für die Sortierung: Nach Zeilennummer allein könnten zwölf Warnungen in den Zeilen 2 bis 13 die Tabelle füllen, und der einzige Fehler in Zeile 400 verschwände unter „... and 1 more". Fehler sind wichtiger als Warnungen.
 
 ### Rückgabewerte des Artisan-Befehls
 
@@ -295,13 +307,27 @@ Der Eintrag für Zeile 0 und der Status `failed` werden **außerhalb der Transak
 
 **Ungleich 0** nur, wenn der Lauf auf `status = 'failed'` endet: fehlende Pflichtspalte, Datei nicht lesbar, Pfad zu lang, unerwartete Ausnahme.
 
+**Mit `--queue` 0, sobald der Job in der Warteschlange liegt.** Mehr weiß der Befehl zu diesem Zeitpunkt nicht. Die Datei wird vorher nicht geprüft: Fehlt sie, scheitert der Lauf im Worker mit `failed` und einem Eintrag in Zeile 0.
+
+### Warteschlange
+
+**Bei `--queue` legt der Befehl den Lauf an, nicht der Job**, und zwar über den Service. `ProductImporter` hat dafür zwei öffentliche Methoden: `createRun()` legt den Lauf mit `status = 'pending'` an, `processRun()` setzt ihn auf `running` und führt den Import durch. `import()` ruft beide nacheinander auf. Mit `--queue` ruft der Befehl `createRun()` auf, gibt die Laufnummer aus und legt `ImportProductsJob` mit Lauf, vollständigem Pfad und Encoding in die Warteschlange. Der Job ruft nur `processRun()` auf.
+
+Grund: Würde der Job den Lauf anlegen, wäre `pending` von keinem Codeweg erreichbar. Ein Zustand im Enum, den kein Codeweg erreicht, ist eine Lüge im Datenmodell. So dagegen zeigt ein Lauf, der lange auf `pending` steht, zuverlässig, dass kein Worker läuft.
+
+**`$tries = 1`, `$timeout = 1800`.** Keine Wiederholung, aus demselben Grund wie unter „Unerwartete Ausnahmen". Das Zeitlimit von 30 Minuten reicht für große Dateien, der Standard des Workers von 60 Sekunden reicht nicht.
+
+**`retry_after` muss größer sein als `$timeout`.** Sonst gibt die Warteschlange den Job nach `retry_after` Sekunden wieder frei, während er noch läuft, ein zweiter Worker nimmt ihn, und er wird doppelt verarbeitet. Deshalb `DB_QUEUE_RETRY_AFTER=1860` in `.env.example` und in der lokalen `.env`.
+
+**Scheitert der Job selbst**, etwa durch Zeitüberschreitung oder einen abgestürzten Worker, ruft `failed()` im Job `ProductImporter::markAsFailed()` auf. Das setzt den Lauf auf `failed` und schreibt den Grund als `error` in Zeile 0, aber **nur, wenn der Lauf noch `pending` oder `running` ist**. Ein abgeschlossener Lauf behält sein Ergebnis. Ohne diesen Schritt bliebe der Lauf für immer auf `running`. Was frühere Blöcke übernommen haben, bleibt stehen, wie bei jedem anderen Abbruch.
+
 ### Weitere Festlegungen
 
 **Spaltenname `field`, nicht `column`.** `COLUMN` ist in MySQL reserviert. Ebenso `rank`, `groups`, `system` vermeiden.
 
 **Blockgröße 500.** Datei zeilenweise lesen, in Blöcken verarbeiten, damit 100.000 Zeilen nicht den Speicher sprengen.
 
-**Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik. Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
+**Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik, auch das Anlegen eines Laufs (`createRun()`) und das Scheitern eines Jobs (`markAsFailed()`). Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
 
 **CI: PHP 8.4 mit den Erweiterungen `intl`, `mbstring` und `pdo_mysql`, Datenbank MySQL 8 als `services:`-Block mit Healthcheck.** Dieselbe PHP-Version und dieselbe Datenbank wie lokal. Nicht gegen SQLite testen: ein Test, der gegen SQLite grün und gegen MySQL rot ist, ist schlimmer als gar kein Test.
 
@@ -363,7 +389,9 @@ Schritt 4 der Preiskette hat **bewusst keinen regulären Test**. Nach Schritt 2 
 
 **Zähler:** die Gleichung `total_rows = imported_rows + failed_rows + overwritten_rows` geht für die Dublettendatei auf · nach einem Lauf entspricht `warning_count` der Anzahl der Einträge mit `level = 'warning'` zu diesem Lauf (eine Zahl, die wiederholt, was schon in einer Tabelle steht, läuft sonst auseinander)
 
-**Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`) · nach einer Ausnahme mitten in einem Block steht der Eintrag in Zeile 0 wirklich in der Datenbank, der Lauf steht auf `failed`, frühere Blöcke bleiben übernommen, und die Zähler gehören genau zu ihnen · ein Pfad über 255 Zeichen beendet den Lauf mit `failed` und einem Eintrag in Zeile 0 mit dem vollständigen Pfad in `value`; `filename` beginnt mit `...`, endet mit dem Dateinamen und ist genau 255 Zeichen lang
+**Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`) · nach einer Ausnahme mitten in einem Block steht der Eintrag in Zeile 0 wirklich in der Datenbank, der Lauf steht auf `failed`, frühere Blöcke bleiben übernommen, und die Zähler gehören genau zu ihnen · ein Pfad über 255 Zeichen beendet den Lauf mit `failed` und einem Eintrag in Zeile 0 mit dem vollständigen Pfad in `value`; `filename` beginnt mit `...`, endet mit dem Dateinamen und ist genau 255 Zeichen lang · ein relativer Pfad wird als absoluter Pfad in `filename` gespeichert, auch wenn die Datei fehlt · zwei Läufe auf derselben Importer-Instanz beginnen mit sauberem Zustand
+
+**Befehl und Warteschlange:** die Zusammenfassung zeigt Fehler vor Warnungen, höchstens 10 Einträge, und nennt die Zahl der übrigen · ein Fehler in einer späten Zeile erscheint auch dann in der Tabelle, wenn es früher mehr als 10 Warnungen gibt · `--encoding` wird an den Importer weitergegeben · mit `--queue` steht der Lauf auf `pending`, es ist kein Produkt geschrieben, der Befehl gibt die Laufnummer aus und 0 zurück · der Job ruft `processRun()` mit Lauf, Pfad und Encoding auf · `failed()` setzt einen laufenden Lauf auf `failed` mit Eintrag in Zeile 0 · `failed()` lässt einen abgeschlossenen Lauf unverändert
 
 Testdateien unter `tests/fixtures/`: gültig, fehlerhafte Zeilen, doppelte SKUs (mit einer SKU, die dreimal vorkommt), fehlende Pflichtspalte, mit BOM, in Windows-1252, mit englischem Preisformat.
 
