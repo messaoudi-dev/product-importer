@@ -13,7 +13,9 @@ return new class extends Migration
     {
         Schema::create('products', function (Blueprint $table) {
             $table->id();
-            $table->string('sku', 64)->unique();
+            // Binary collation: MySQL must see "same SKU" exactly as PHP's duplicate detection does,
+            // or utf8mb4_unicode_ci would merge sku-1001 and SKU-1001 into one product and the counters would lie.
+            $table->string('sku', 64)->collation('utf8mb4_bin')->unique();
             $table->string('name');
             $table->text('description')->nullable();
             $table->unsignedInteger('price_cents');
