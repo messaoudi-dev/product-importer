@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Enums\ImportLevel;
 use App\Models\ImportError;
 use App\Models\ImportRun;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -23,7 +24,7 @@ class ImportErrorFactory extends Factory
             'line_number' => fake()->numberBetween(2, 500),
             'field' => 'price',
             'value' => '199.90',
-            'level' => 'error',
+            'level' => ImportLevel::Error,
             'message' => 'The price must use the German format, e.g. 1.299,90.',
         ];
     }
@@ -36,7 +37,7 @@ class ImportErrorFactory extends Factory
         return $this->state(fn (array $attributes): array => [
             'field' => 'sku',
             'value' => 'SKU-1001',
-            'level' => 'warning',
+            'level' => ImportLevel::Warning,
             'message' => 'SKU-1001 appears more than once (rows 2 and 17); row 17 was kept.',
         ]);
     }

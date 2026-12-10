@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ImportStatus;
 use Database\Factories\ImportRunFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -32,6 +33,7 @@ class ImportRun extends Model
     protected function casts(): array
     {
         return [
+            'status' => ImportStatus::class,
             'total_rows' => 'integer',
             'imported_rows' => 'integer',
             'failed_rows' => 'integer',

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ImportLevel;
 use Database\Factories\ImportErrorFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -23,6 +24,7 @@ class ImportError extends Model
     {
         return [
             'line_number' => 'integer',
+            'level' => ImportLevel::class,
         ];
     }
 
