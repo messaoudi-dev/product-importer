@@ -229,7 +229,11 @@ Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei
 
 `active` entscheidet über die Sichtbarkeit im Shop, deshalb ist Raten hier gefährlicher als Ablehnen.
 
-**Kategorien werden über den Slug gefunden, nicht über den Namen.** Der Slug entsteht mit `Str::slug($name, '-', 'de')`. Gibt es den Slug schon, wird die vorhandene Kategorie verwendet. Weicht der Name ab, bleibt der alte Name, die Zeile wird normal importiert, und es entsteht eine `warning` mit beiden Schreibweisen, zum Beispiel: `Category "Kueche" matched existing category "Küche" (slug kueche); the existing name was kept.`
+**Kategorien werden über den Slug gefunden, nicht über den Namen.** Der Slug entsteht mit `Str::slug($name, '-', 'de')`. Gibt es den Slug schon, wird die vorhandene Kategorie verwendet. Weicht der Name ab, bleibt der alte Name, die Zeile wird normal importiert, und es entsteht eine `warning` mit beiden Schreibweisen, zum Beispiel: `Category "Kueche" matched existing category "Küche" (slug kueche); the existing name was kept.` Diese Warnung entsteht **einmal je abweichender Schreibweise und Lauf**, nicht je Zeile (siehe „Fehler gegen Warnung"). `line_number` ist die erste Zeile, in der die Schreibweise auftrat, `field = 'category'`, `value` die abweichende Schreibweise.
+
+**Ein unbrauchbarer Slug ist eine Warnung, kein Fehler.** Ergibt `Str::slug` einen leeren Slug (etwa bei `!!!`) oder einen Slug mit mehr als 255 Zeichen (`'de'` verlängert: `ä` wird `ae`, `ß` wird `ss`), wird die Kategorie ignoriert, und die Zeile wird ohne Kategorie importiert. Dazu eine `warning` mit `field = 'category'`, zum Beispiel: `Category "!!!" does not produce a usable slug; the product was imported without a category.` Auch sie entsteht einmal je Schreibweise und Lauf, mit der ersten betroffenen Zeile. Grund: Ein Produkt ohne Kategorie ist ein gültiges Produkt, `category_id` ist nullable. Die Zeile zu verwerfen verliert das Produkt, um die Kategorie zu retten.
+
+Diese Prüfung gehört in `ProductImporter`, nicht in `ProductRowValidator`. Der Validierer liefert ausschließlich Fehler, `RowValidationResult` hat kein Feld für Warnungen, und der Importer berechnet den Slug ohnehin. Eine Klasse, eine Art von Ausgabe.
 
 Warum `'de'`: Ohne Sprachangabe ist die Zuordnung in beide Richtungen falsch. „Küche" verliert den Umlaut und landet auf `kuche`, also zusammen mit dem anderen Wort „Kuche", während „Kueche" auf `kueche` bleibt und damit von „Küche" getrennt wird, obwohl es dasselbe Wort ist. Mit `'de'` stimmen beide: „Küche" und „Kueche" ergeben `kueche`, „Kuche" bleibt getrennt.
 
@@ -243,7 +247,7 @@ Je fehlerhaftem Feld entsteht höchstens ein Eintrag mit `level = 'error'`. Eine
 
 ### Datei und Zeilen
 
-**Kopfzeile zuerst.** Pflichtspalten sind `sku`, `name`, `price`, `stock`. Fehlt eine davon, wird nichts importiert, der Lauf bekommt `status = 'failed'`, und ein Eintrag mit `line_number = 0` nennt alle fehlenden Spalten auf einmal. Unbekannte Zusatzspalten werden ignoriert und einmal als `warning` mit `line_number = 0` vermerkt. Spaltennamen beim Vergleich trimmen und kleinschreiben.
+**Kopfzeile zuerst.** Pflichtspalten sind `sku`, `name`, `price`, `stock`. Fehlt eine davon, wird nichts importiert, der Lauf bekommt `status = 'failed'`, und ein Eintrag mit `line_number = 0` nennt alle fehlenden Spalten auf einmal. Unbekannte Zusatzspalten werden ignoriert. Für **jede** unbekannte Spalte entsteht genau eine `warning` je Lauf mit `line_number = 0` und `field` = Spaltenname, zum Beispiel: `Unknown column "farbe" was ignored.` Zwei unbekannte Spalten ergeben also zwei Warnungen, unabhängig von der Zeilenzahl. Spaltennamen beim Vergleich trimmen und kleinschreiben.
 
 **BOM zuerst abschneiden.** Vor jedem anderen Schritt. Sonst heißt die erste Spalte `\xEF\xBB\xBFsku` und die Pflichtspaltenprüfung meldet `sku` als fehlend, obwohl sie dasteht.
 
@@ -265,15 +269,29 @@ Zeilen innerhalb eines Blocks nacheinander mit `updateOrCreate` verarbeiten, nic
 
 Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst nebenbei den gemischten Fall: ist Zeile 5 ungültig, bleibt im Speicher die 2 stehen, und die Warnung für Zeile 9 meldet richtig `rows 2 and 9`.
 
+**„Gleiche SKU" heißt bytegleich, in PHP und in MySQL.** Die Spalte `products.sku` hat deshalb die Sortierung `utf8mb4_bin`. Mit der Standardsortierung `utf8mb4_unicode_ci` wären `sku-1001` und `SKU-1001` für MySQL dasselbe Produkt, für die Dublettenerkennung in PHP aber zwei. `updateOrCreate` würde still überschreiben, ohne Warnung, und `imported_rows` würde zwei Zeilen für ein Produkt zählen: die Zähler lügen. PHP und MySQL müssen dasselbe unter „gleiche SKU" verstehen. SKUs kleinzuschreiben oder in Großbuchstaben umzuwandeln würde raten, dass Groß- und Kleinschreibung in einer SKU egal ist, und das weiß niemand. Der Preis dafür: Schreibt derselbe Lieferant eine SKU einmal groß und einmal klein, entstehen zwei Produkte.
+
 ### Fehler gegen Warnung
 
 `import_errors.level` ist `error` (Zeile verworfen) oder `warning` (Zeile übernommen, aber erwähnenswert). Einzelne fehlerhafte Zeilen setzen den Lauf nicht auf `failed`.
+
+**Eine Warnung entsteht je Sachverhalt und Lauf, nicht je Zeile.** Eine abweichende Kategorieschreibweise und eine unbekannte Spalte sind Eigenschaften der Datei, also je eine Warnung pro Lauf. Eine Dublette ist jedes Mal ein eigener Sachverhalt, weil jedes Mal andere Daten überschrieben werden, also eine Warnung je Vorkommen. Grund: Tausend identische Warnungen sind nicht tausend Informationen. Sie begraben die echten, und `warning_count` misst danach vor allem Rauschen.
+
+### Transaktionen und Abbruch
+
+**Eine Transaktion je Block von 500 Zeilen.** Darin stehen die Produkte, neu angelegte Kategorien, die Einträge in `import_errors` und die Zähler des Laufs für diesen Block. Das ist **kein Alles-oder-nichts**: Bricht der Lauf ab, wird nur der laufende Block zurückgenommen. Was frühere Blöcke übernommen haben, bleibt auch bei `status = 'failed'` in der Datenbank, und die gespeicherten Zähler gehören genau zu diesen Blöcken. Die Zählergleichung geht damit auch für einen abgebrochenen Lauf auf.
+
+**Unerwartete Ausnahmen.** `ProductImporter` fängt `Throwable`, setzt den Lauf auf `failed`, schreibt die Meldung als `error` mit `line_number = 0`, meldet die Ausnahme mit `report()` und gibt den Lauf zurück, statt weiterzuwerfen. Sonst würde die Warteschlange den Job wiederholen und jedes Mal einen neuen Lauf anlegen.
+
+Der Eintrag für Zeile 0 und der Status `failed` werden **außerhalb der Transaktion** geschrieben, erst nach dem Rollback. Innerhalb würde der Rollback sie mitnehmen, und der Lauf stünde auf `failed`, ohne dass irgendwo steht, warum.
+
+**Jede Spalte, in die geschrieben wird, ist geschützt.** Das gilt auch für `import_runs.filename` (`string(255)`). Ist der übergebene Pfad länger als 255 Zeichen, gemessen mit `mb_strlen` wie bei den Feldregeln, endet `import()` sofort mit `failed` und einem `error` in Zeile 0, ohne die Datei zu öffnen. In `filename` steht dann `...` plus die **letzten** 252 Zeichen des Pfades, zusammen genau 255 Zeichen. Der vollständige Pfad steht in `value` des Eintrags (`text`). Warum das Ende: Der Anfang eines langen Pfades sind Verzeichnisse, die Information steht am Ende im Dateinamen. Warum `...`: Ein abgeschnittener Pfad ohne Kennzeichen sieht aus wie ein echter Pfad. Lieber ein Wert, dem man ansieht, dass er unvollständig ist, als einer, der falsch ist und richtig aussieht.
 
 ### Rückgabewerte des Artisan-Befehls
 
 **0**, wenn der Lauf ordnungsgemäß zu Ende gegangen ist, auch wenn dabei Zeilen abgelehnt wurden. Die abgelehnten Zeilen stehen in der Zusammenfassung und in `import_errors`.
 
-**Ungleich 0** nur, wenn der Lauf auf `status = 'failed'` endet: fehlende Pflichtspalte, Datei nicht lesbar, unerwartete Ausnahme.
+**Ungleich 0** nur, wenn der Lauf auf `status = 'failed'` endet: fehlende Pflichtspalte, Datei nicht lesbar, Pfad zu lang, unerwartete Ausnahme.
 
 ### Weitere Festlegungen
 
@@ -295,11 +313,13 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 
 `categories`: id, name, slug (unique), timestamps
 
-`products`: id, sku (unique), name, description, price_cents, currency (Standard EUR), stock, ean, category_id, active, timestamps
+`products`: id, sku (unique, Sortierung `utf8mb4_bin`), name, description, price_cents, currency (Standard EUR), stock, ean, category_id, active, timestamps
 
 `import_runs`: id, filename, status (pending/running/completed/failed), total_rows, imported_rows, failed_rows, overwritten_rows, warning_count, started_at, finished_at, timestamps
 
 `import_errors`: id, import_run_id, line_number, field, value, level (error/warning), message, timestamps
+
+`status` und `level` sind in der Datenbank Strings und in PHP String-Enums (`ImportStatus`, `ImportLevel`) mit Cast im Modell, damit ein Tippfehler wie `'complete'` nicht still gespeichert wird.
 
 ### Wie gezählt wird
 
@@ -317,7 +337,7 @@ Wird eine Zeile überschrieben, wechselt sie von `imported_rows` nach `overwritt
 
 `overwritten_rows` betrifft nur Dubletten innerhalb einer Datei. Ein Produkt aus einem früheren Lauf zu aktualisieren zählt als `imported_rows`, nicht als Überschreibung.
 
-`warning_count` ist die Anzahl aller Einträge mit `level = 'warning'` zu diesem Lauf, zum Beispiel Überschreibungen, unbekannte Spalten und abweichende Kategorienamen. Die Definition ist die Regel, die Aufzählung nur ein Beispiel. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
+`warning_count` ist die Anzahl aller Einträge mit `level = 'warning'` zu diesem Lauf, zum Beispiel Überschreibungen, unbekannte Spalten, abweichende Kategorienamen und unbrauchbare Kategorie-Slugs. Die Definition ist die Regel, die Aufzählung nur ein Beispiel. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
 
 `warning_count` zählt **Einträge, nicht Zeilen**, anders als die anderen vier Zähler. Deshalb ist er bewusst nicht Teil der Zählergleichung.
 
@@ -333,15 +353,15 @@ Jede Regel in dieser Datei hat einen Test. Die Gesamtzahl ist das Ergebnis, nich
 
 Schritt 4 der Preiskette hat **bewusst keinen regulären Test**. Nach Schritt 2 kann er mit keiner Eingabe fehlschlagen, weil beide Regex-Ausdrücke nur Ziffern, Punkt und Komma zulassen. Geprüft wird er per Mutationstest: Regex vorübergehend um ein Minuszeichen erweitern, `-5,00` durchschicken, `LogicException` erwarten, Änderung zurücknehmen. Das ist keine Lücke.
 
-**Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
+**Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · zwei unbekannte Spalten erzeugen zwei Warnungen mit `line_number = 0` und dem Spaltennamen in `field` · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
 
-**Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei fehlerhaften Feldern erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · ein Feld, das mehrere Regeln verletzt, erzeugt nur einen Eintrag · fehlende Kategorie wird angelegt
+**Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei fehlerhaften Feldern erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · ein Feld, das mehrere Regeln verletzt, erzeugt nur einen Eintrag · fehlende Kategorie wird angelegt · dieselbe abweichende Kategorieschreibweise in mehreren Zeilen erzeugt genau eine Warnung mit der ersten dieser Zeilen als `line_number` · eine Kategorie mit leerem Slug erzeugt eine Warnung, und das Produkt wird ohne Kategorie importiert · ebenso eine Kategorie, deren Slug länger als 255 Zeichen wird
 
-**Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9`
+**Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9` · `sku-1001` und `SKU-1001` ergeben zwei Produkte und keine Dubletten-Warnung
 
 **Zähler:** die Gleichung `total_rows = imported_rows + failed_rows + overwritten_rows` geht für die Dublettendatei auf · nach einem Lauf entspricht `warning_count` der Anzahl der Einträge mit `level = 'warning'` zu diesem Lauf (eine Zahl, die wiederholt, was schon in einer Tabelle steht, läuft sonst auseinander)
 
-**Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`)
+**Lauf:** derselbe Import zweimal erzeugt keine Duplikate · Artisan-Befehl gibt bei kaputter Datei einen Rückgabewert ungleich null · Artisan-Befehl gibt 0 zurück, wenn der Lauf durchläuft und dabei Zeilen ablehnt · `--queue` legt den Job in die Warteschlange (`Queue::fake()`) · nach einer Ausnahme mitten in einem Block steht der Eintrag in Zeile 0 wirklich in der Datenbank, der Lauf steht auf `failed`, frühere Blöcke bleiben übernommen, und die Zähler gehören genau zu ihnen · ein Pfad über 255 Zeichen beendet den Lauf mit `failed` und einem Eintrag in Zeile 0 mit dem vollständigen Pfad in `value`; `filename` beginnt mit `...`, endet mit dem Dateinamen und ist genau 255 Zeichen lang
 
 Testdateien unter `tests/fixtures/`: gültig, fehlerhafte Zeilen, doppelte SKUs (mit einer SKU, die dreimal vorkommt), fehlende Pflichtspalte, mit BOM, in Windows-1252, mit englischem Preisformat.
 
