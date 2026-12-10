@@ -285,6 +285,8 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 
 Der Eintrag für Zeile 0 und der Status `failed` werden **außerhalb der Transaktion** geschrieben, erst nach dem Rollback. Innerhalb würde der Rollback sie mitnehmen, und der Lauf stünde auf `failed`, ohne dass irgendwo steht, warum.
 
+**`report()` nur bei unerwarteten Ausnahmen**, also nur im `catch (Throwable)`. Erwartete Betriebsfehler wie ein falscher oder zu langer Pfad, eine nicht lesbare Datei, ein unbekanntes Encoding oder eine fehlende Pflichtspalte landen als `error` in Zeile 0 und gehen **nicht** ins Log. Grund: Das Log ist für Dinge da, die ein Entwickler ansehen muss. Ein Tippfehler im Dateinamen gehört in den Importbericht, nicht in den Posteingang der Entwickler. Es ist dieselbe Trennung wie zwischen `LogicException` und `InvalidArgumentException`, nur eine Ebene höher.
+
 **Jede Spalte, in die geschrieben wird, ist geschützt.** Das gilt auch für `import_runs.filename` (`string(255)`). Ist der übergebene Pfad länger als 255 Zeichen, gemessen mit `mb_strlen` wie bei den Feldregeln, endet `import()` sofort mit `failed` und einem `error` in Zeile 0, ohne die Datei zu öffnen. In `filename` steht dann `...` plus die **letzten** 252 Zeichen des Pfades, zusammen genau 255 Zeichen. Der vollständige Pfad steht in `value` des Eintrags (`text`). Warum das Ende: Der Anfang eines langen Pfades sind Verzeichnisse, die Information steht am Ende im Dateinamen. Warum `...`: Ein abgeschnittener Pfad ohne Kennzeichen sieht aus wie ein echter Pfad. Lieber ein Wert, dem man ansieht, dass er unvollständig ist, als einer, der falsch ist und richtig aussieht.
 
 ### Rückgabewerte des Artisan-Befehls
