@@ -1,11 +1,14 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "messaoudi-dev/product-importer",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
+    "description": "Imports product data from CSV files into MySQL, validating every row and logging rejected rows instead of aborting.",
     "keywords": [
-        "laravel",
-        "framework"
+        "csv",
+        "import",
+        "products",
+        "mysql",
+        "laravel"
     ],
     "license": "MIT",
     "require": {
