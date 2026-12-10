@@ -2,10 +2,13 @@
 
 use App\Enums\ImportLevel;
 use App\Enums\ImportStatus;
+use App\Jobs\ImportProductsJob;
 use App\Models\ImportError;
 use App\Models\ImportRun;
+use App\Models\Product;
 use App\Services\ProductImporter;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Queue;
 
 /**
  * Replaces the importer with a mock that expects exactly one call and returns the given run.
@@ -158,4 +161,53 @@ it('returns 0 for a file that runs through and rejects some rows', function () {
 
     expect(ImportRun::query()->sole()->status)->toBe(ImportStatus::Completed)
         ->and(ImportError::query()->where('level', ImportLevel::Error)->count())->toBe(3);
+});
+
+it('queues the job with the run and the encoding, prints the run number and returns 0', function () {
+    Queue::fake();
+
+    [$exitCode, $output] = runImportCommand([
+        'file' => fixturePath('products_windows1252.csv'),
+        '--encoding' => 'windows-1252',
+        '--queue' => true,
+    ]);
+
+    $run = ImportRun::query()->sole();
+
+    expect($exitCode)->toBe(0)
+        ->and($output)->toContain("Import run #{$run->id} queued")
+        ->and($output)->toMatch('/Status\s*\.+\s*pending\s*$/m');
+
+    Queue::assertPushedTimes(ImportProductsJob::class, 1);
+    Queue::assertPushed(
+        ImportProductsJob::class,
+        fn (ImportProductsJob $job): bool => $job->run->is($run) && $job->encoding === 'windows-1252',
+    );
+});
+
+it('leaves a queued run pending without writing any product', function () {
+    Queue::fake();
+
+    runImportCommand(['file' => fixturePath('products_valid.csv'), '--queue' => true]);
+
+    $run = ImportRun::query()->sole();
+
+    expect($run->status)->toBe(ImportStatus::Pending)
+        ->and($run->started_at)->toBeNull()
+        ->and(Product::query()->count())->toBe(0);
+});
+
+it('queues nothing and returns a non-zero exit code when the path is too long', function () {
+    Queue::fake();
+
+    [$exitCode, $output] = runImportCommand([
+        'file' => sys_get_temp_dir().'/'.str_repeat('a/', 150).'products.csv',
+        '--queue' => true,
+    ]);
+
+    expect($exitCode)->not->toBe(0)
+        ->and($output)->toContain('The file path must not exceed 255 characters.')
+        ->and(ImportRun::query()->sole()->status)->toBe(ImportStatus::Failed);
+
+    Queue::assertNothingPushed();
 });

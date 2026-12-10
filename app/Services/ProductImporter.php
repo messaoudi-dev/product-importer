@@ -127,6 +127,24 @@ class ProductImporter
         return $this->finish($run, $status);
     }
 
+    /**
+     * Fails a run whose queued job failed, with the reason in line 0. Only a run that is still pending or running
+     * is changed: a finished run keeps its result. The committed blocks stay, as with every other abort.
+     */
+    public function markAsFailed(ImportRun $run, string $message): ImportRun
+    {
+        // The job may hold a copy loaded before the run finished; the database decides.
+        $run->refresh();
+
+        if (! in_array($run->status, [ImportStatus::Pending, ImportStatus::Running], true)) {
+            return $run;
+        }
+
+        $this->addFileError($run, $message);
+
+        return $this->finish($run, ImportStatus::Failed);
+    }
+
     private function importFile(ImportRun $run, string $path, string $encoding): ImportStatus
     {
         try {

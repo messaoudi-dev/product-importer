@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\ImportLevel;
 use App\Enums\ImportStatus;
+use App\Jobs\ImportProductsJob;
 use App\Models\ImportError;
 use App\Models\ImportRun;
 use App\Services\ProductImporter;
@@ -19,7 +20,8 @@ use LogicException;
  */
 #[Signature('products:import
     {file : Path to the CSV file}
-    {--encoding=UTF-8 : Encoding of the file: UTF-8, windows-1252 or iso-8859-1}')]
+    {--encoding=UTF-8 : Encoding of the file: UTF-8, windows-1252 or iso-8859-1}
+    {--queue : Queue the import instead of running it now}')]
 #[Description('Import products from a CSV file')]
 class ImportProducts extends Command
 {
@@ -30,11 +32,13 @@ class ImportProducts extends Command
 
     public function handle(ProductImporter $importer): int
     {
+        if ($this->option('queue')) {
+            return $this->queueImport($importer);
+        }
+
         $run = $importer->import($this->argument('file'), $this->option('encoding'));
 
-        $this->printStatusLine($run);
-        $this->printCounters($run);
-        $this->printEntries($run);
+        $this->printSummary($run);
 
         return match ($run->status) {
             ImportStatus::Completed => self::SUCCESS,
@@ -46,6 +50,38 @@ class ImportProducts extends Command
                 $run->status->value,
             )),
         };
+    }
+
+    /**
+     * The command creates the run, not the job: so the run is visible as pending at once,
+     * and a run that stays pending shows that no worker is running.
+     */
+    private function queueImport(ProductImporter $importer): int
+    {
+        $run = $importer->createRun($this->argument('file'));
+
+        // createRun() has already failed a run whose path is too long; there is nothing to queue.
+        if ($run->status === ImportStatus::Failed) {
+            $this->printSummary($run);
+
+            return self::FAILURE;
+        }
+
+        ImportProductsJob::dispatch($run, $this->option('encoding'));
+
+        $this->components->info("Import run #{$run->id} queued");
+        $this->components->twoColumnDetail('File', $run->filename);
+        $this->components->twoColumnDetail('Status', $run->status->value);
+        $this->line('  Its result will be in import_runs and import_errors once a queue worker has processed it.');
+
+        return self::SUCCESS;
+    }
+
+    private function printSummary(ImportRun $run): void
+    {
+        $this->printStatusLine($run);
+        $this->printCounters($run);
+        $this->printEntries($run);
     }
 
     /**
