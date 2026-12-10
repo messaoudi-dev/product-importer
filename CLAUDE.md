@@ -222,7 +222,7 @@ Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei
 | `description` | optional, keine Prüfung, nur trimmen; leer wird `null` |
 | `price` | deutsches Format, durchläuft die fünf Schritte unter „Preise" in der dort festgelegten Reihenfolge |
 | `stock` | Pflicht, Ganzzahl, nicht negativ; nur Ziffern, ein Tausenderpunkt wie in `1.000` wird abgelehnt (mehrdeutig); höchstens `MAX_STOCK = 1_000_000`, geprüft vor der Umwandlung in `int`, Meldung `The stock must not exceed 1000000.` |
-| `ean` | optional; wenn vorhanden, genau 13 Ziffern; leer wird `null` |
+| `ean` | optional; wenn vorhanden, genau 13 Ziffern; leer wird `null`; eine falsche Prüfziffer ist eine `warning`, kein `error` (Details unten) |
 | `currency` | optional; genau 3 Buchstaben, geprüft wird nur das Format, keine Liste echter ISO-Codes; wird in Großbuchstaben umgewandelt (`eur` wird `EUR`); leer wird Standard `EUR` |
 | `category` | optional, max. 255 Zeichen; leer wird `null`; eine Kategorie, die noch nicht existiert, wird angelegt (Details unten) |
 | `active` | optional; wahr sind `1`, `true`, `ja`, `yes`, falsch sind `0`, `false`, `nein`, `no`, Groß- und Kleinschreibung egal; leer wird Standard `true` ohne Fehler; jeder andere Wert ist ein Fehler, die Zeile wird abgelehnt |
@@ -234,6 +234,14 @@ Gelten für jede Datenzeile, nachdem alle Felder getrimmt wurden (siehe „Datei
 **Ein unbrauchbarer Slug ist eine Warnung, kein Fehler.** Ergibt `Str::slug` einen leeren Slug (etwa bei `!!!`) oder einen Slug mit mehr als 255 Zeichen (`'de'` verlängert: `ä` wird `ae`, `ß` wird `ss`), wird die Kategorie ignoriert, und die Zeile wird ohne Kategorie importiert. Dazu eine `warning` mit `field = 'category'`, zum Beispiel: `Category "!!!" does not produce a usable slug; the product was imported without a category.` Auch sie entsteht einmal je Schreibweise und Lauf, mit der ersten betroffenen Zeile. Grund: Ein Produkt ohne Kategorie ist ein gültiges Produkt, `category_id` ist nullable. Die Zeile zu verwerfen verliert das Produkt, um die Kategorie zu retten.
 
 Diese Prüfung gehört in `ProductImporter`, nicht in `ProductRowValidator`. Der Validierer liefert ausschließlich Fehler, `RowValidationResult` hat kein Feld für Warnungen, und der Importer berechnet den Slug ohnehin. Eine Klasse, eine Art von Ausgabe.
+
+**EAN-Prüfziffer.** Hat eine EAN genau 13 Ziffern, aber eine falsche Prüfziffer (GTIN-13: Gewichte 1 und 3 abwechselnd, dann auf den nächsten Zehner ergänzen), wird die Zeile normal importiert, und es entsteht eine `warning` mit `field = 'ean'` und der EAN in `value`, zum Beispiel: `The EAN "4006381333932" has an invalid check digit; the product was imported anyway.` `field` nennt die Spalte der Datei, nicht die Regel. Ob Fehler oder Warnung, steht in `level`, und ein Filter auf alle Probleme mit der EAN braucht so nur einen Namen.
+
+Die Rechnung steht in einer eigenen Klasse `App\Services\Gtin13` und ist als reiner Unit-Test prüfbar. `ProductImporter` ruft sie auf und erzeugt die Warnung, aus demselben Grund wie beim Slug: Der Validierer liefert nur Fehler. Die Klasse heißt `Gtin13` und die Spalte `ean`, weil EAN-13 der alte Name für GTIN-13 ist und Lieferantendateien die Spalte so nennen. Gleiche Logik wie bei `GermanPriceParser`: benannt nach dem Format, nicht nach dem Feld.
+
+Die Meldung nennt **nicht** die richtige Prüfziffer. Die Prüfziffer zeigt nur, *dass* eine der 13 Ziffern falsch ist, nicht *welche*. „expected 1" verleitet dazu, die letzte Ziffer zu ändern. Lag der Tippfehler in Ziffer 5, entsteht so eine EAN, die gültig aussieht, aber zu einem fremden Produkt gehört. Nach dem Grundsatz zum Dateinamen: lieber ein Wert, dem man ansieht, dass er falsch ist.
+
+Gespeichert wird die EAN so, wie sie in der Datei steht. Die Warnungen sind die Liste der EANs, die der Betreiber beim Lieferanten nachfragen muss. Deshalb geht nichts verloren. Die Zeile zählt als `imported_rows`, die Warnung erhöht nur `warning_count`. Wird die Zeile später durch eine Dublette überschrieben, bleibt ihre Warnung stehen, wie bei den Kategorie-Warnungen.
 
 Warum `'de'`: Ohne Sprachangabe ist die Zuordnung in beide Richtungen falsch. „Küche" verliert den Umlaut und landet auf `kuche`, also zusammen mit dem anderen Wort „Kuche", während „Kueche" auf `kueche` bleibt und damit von „Küche" getrennt wird, obwohl es dasselbe Wort ist. Mit `'de'` stimmen beide: „Küche" und „Kueche" ergeben `kueche`, „Kuche" bleibt getrennt.
 
@@ -275,7 +283,7 @@ Dass die zuletzt übernommene Zeile gespeichert wird und nicht die erste, löst 
 
 `import_errors.level` ist `error` (Zeile verworfen) oder `warning` (Zeile übernommen, aber erwähnenswert). Einzelne fehlerhafte Zeilen setzen den Lauf nicht auf `failed`.
 
-**Eine Warnung entsteht je Sachverhalt und Lauf, nicht je Zeile.** Eine abweichende Kategorieschreibweise und eine unbekannte Spalte sind Eigenschaften der Datei, also je eine Warnung pro Lauf. Eine Dublette ist jedes Mal ein eigener Sachverhalt, weil jedes Mal andere Daten überschrieben werden, also eine Warnung je Vorkommen. Grund: Tausend identische Warnungen sind nicht tausend Informationen. Sie begraben die echten, und `warning_count` misst danach vor allem Rauschen.
+**Eine Warnung entsteht je Sachverhalt und Lauf, nicht je Zeile.** Eine abweichende Kategorieschreibweise und eine unbekannte Spalte sind Eigenschaften der Datei, also je eine Warnung pro Lauf. Eine Dublette ist jedes Mal ein eigener Sachverhalt, weil jedes Mal andere Daten überschrieben werden, also eine Warnung je Vorkommen. Eine falsche EAN-Prüfziffer ist eine Eigenschaft der Zeile, nicht der Datei: Jede Zeile ist ein anderes Produkt mit anderen Daten, also eine Warnung je Zeile, wie bei der Dublette. Das ist keine Ausnahme von dieser Regel, sondern ihre Anwendung. Grund: Tausend identische Warnungen sind nicht tausend Informationen. Sie begraben die echten, und `warning_count` misst danach vor allem Rauschen.
 
 ### Transaktionen und Abbruch
 
@@ -336,13 +344,31 @@ Grund: Würde der Job den Lauf anlegen, wäre `pending` von keinem Codeweg errei
 
 **Blockgröße 500.** Datei zeilenweise lesen, in Blöcken verarbeiten, damit 100.000 Zeilen nicht den Speicher sprengen.
 
+Tests benutzen überall `ProductImporter::BLOCK_SIZE`, nie die Zahl 500. Einen Test auf `BLOCK_SIZE === 500` gibt es **bewusst nicht**: Er prüft keine Beziehung und kein Verhalten, er wiederholt nur eine Zeile Code in einer zweiten Datei. Anders beim Test auf `retry_after > $timeout`: Dort stehen zwei unabhängige Werte aus zwei Dateien in einer Beziehung, die kaputtgehen kann, ohne dass es jemand merkt.
+
 **Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik, auch das Anlegen eines Laufs (`createRun()`) und das Scheitern eines Jobs (`markAsFailed()`). Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
 
 **CI: PHP 8.4 mit den Erweiterungen `intl`, `mbstring` und `pdo_mysql`, Datenbank MySQL 8 als `services:`-Block mit Healthcheck.** Dieselbe PHP-Version und dieselbe Datenbank wie lokal. Nicht gegen SQLite testen: ein Test, der gegen SQLite grün und gegen MySQL rot ist, ist schlimmer als gar kein Test.
 
-### Ideen für spätere Etappen (noch nicht entschieden, nicht umsetzen)
+### Messlauf
 
-**Etappe 6: EAN-Prüfziffer.** Heute gilt nur „genau 13 Ziffern“. Idee: Eine falsche Prüfziffer wäre eine `warning`, kein `error`, und die Zeile würde importiert. Lieferantendateien enthalten das oft.
+**Ort: `benchmark/` im Projektstamm, nicht unter `tests/`.** Unter `tests/` steht, was die CI ausführt. Der Messlauf läuft nie in der CI.
+
+**Testdatei.** Ein Skript in `benchmark/` erzeugt die Datei deterministisch, ohne Zufall: SKUs, Preise und Bestände nach Formel, feste Kategorienamen mit Umlauten, dazu etwa 1 % ungültige Zeilen und 1 % Dubletten, damit auch diese Codewege gemessen werden. Gleiche Zeilenzahl ergibt byteweise dieselbe Datei, auf jedem Rechner. Die Datei liegt unter `storage/app/benchmark/` und kommt nie ins Repository. Das erledigt die vorhandene `storage/app/.gitignore`.
+
+**Messung.** Ein Messskript startet die Anwendung, ruft den echten Befehl `products:import` über `Artisan::call()` auf und misst drumherum mit `hrtime()` und `memory_get_peak_usage(true)`. Am Produktcode wird dafür nichts geändert. Gemessen wird bei 10.000, 50.000 und 100.000 Zeilen, je zweimal: erst in eine leere Datenbank (nur Einfügen), dann mit derselben Datei noch einmal (nur Aktualisieren). Nach jeder Größe wird sofort ausgegeben, nicht erst am Ende.
+
+**Datenbank: nur `product_importer_test`**, vor jeder Größe mit `migrate:fresh`. Das Skript bricht ab, **bevor es irgendetwas tut**, wenn der Datenbankname nicht auf `_test` endet. Grund: `migrate:fresh` löscht alle Tabellen, und ein falsch gesetztes `DB_DATABASE` würde sonst die lokalen Daten löschen. Diese Begründung steht auch als Kommentar im Skript.
+
+**Keine Schwellen, die die CI rot machen.** Zeit und Speicher schwanken je nach Maschine, und ein Test, der mal rot und mal grün ist, ist schlimmer als keiner. Dass in Blöcken gearbeitet wird, sichern die Tests an der Blockgrenze.
+
+**Messwerte.** Jede Messung kommt als Zeile in die Tabelle unten. Ohne festgehaltenen Ausgangswert merkt niemand, dass etwas langsamer geworden ist. Die Werte beantworten auch, ob 100.000 Zeilen in das Zeitlimit des Jobs von 1800 Sekunden passen. In Etappe 7 wandern sie gekürzt in die README.
+
+| Datum | Umgebung | PHP | MySQL | Zeilen | Lauf | Laufzeit | Spitzenspeicher |
+|---|---|---|---|---|---|---|---|
+| (noch keine Messung) | | | | | | | |
+
+Umgebung ist `lokal` oder `CI`. Lauf ist `leer` (erste Einfügung) oder `Update` (dieselbe Datei noch einmal).
 
 ---
 
@@ -374,7 +400,7 @@ Wird eine Zeile überschrieben, wechselt sie von `imported_rows` nach `overwritt
 
 `overwritten_rows` betrifft nur Dubletten innerhalb einer Datei. Ein Produkt aus einem früheren Lauf zu aktualisieren zählt als `imported_rows`, nicht als Überschreibung.
 
-`warning_count` ist die Anzahl aller Einträge mit `level = 'warning'` zu diesem Lauf, zum Beispiel Überschreibungen, unbekannte Spalten, abweichende Kategorienamen und unbrauchbare Kategorie-Slugs. Die Definition ist die Regel, die Aufzählung nur ein Beispiel. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
+`warning_count` ist die Anzahl aller Einträge mit `level = 'warning'` zu diesem Lauf, zum Beispiel Überschreibungen, unbekannte Spalten, abweichende Kategorienamen, unbrauchbare Kategorie-Slugs und falsche EAN-Prüfziffern. Die Definition ist die Regel, die Aufzählung nur ein Beispiel. Er ist damit nicht dasselbe wie `overwritten_rows` und wird eigenständig geprüft.
 
 `warning_count` zählt **Einträge, nicht Zeilen**, anders als die anderen vier Zähler. Deshalb ist er bewusst nicht Teil der Zählergleichung.
 
@@ -393,6 +419,10 @@ Schritt 4 der Preiskette hat **bewusst keinen regulären Test**. Nach Schritt 2 
 **Datei:** fehlende Pflichtspalte setzt den Lauf auf `failed` und schreibt nichts · unbekannte Zusatzspalte erzeugt eine Warnung und importiert normal · zwei unbekannte Spalten erzeugen zwei Warnungen mit `line_number = 0` und dem Spaltennamen in `field` · Datei mit BOM importiert normal · Datei in Windows-1252 behält Umlaute · Leerzeile am Dateiende wird übersprungen und nicht mitgezählt
 
 **Zeilen:** EAN mit 13 Ziffern gültig, mit 12 ungültig, leer erlaubt · drei fehlerhafte Zeilen mit je einem Fehler erzeugen drei `error`-Einträge und importieren den Rest · eine Zeile mit zwei fehlerhaften Feldern erzeugt zwei `error`-Einträge, erhöht `failed_rows` aber nur um eins · ein Feld, das mehrere Regeln verletzt, erzeugt nur einen Eintrag · fehlende Kategorie wird angelegt · dieselbe abweichende Kategorieschreibweise in mehreren Zeilen erzeugt genau eine Warnung mit der ersten dieser Zeilen als `line_number` · eine Kategorie mit leerem Slug erzeugt eine Warnung, und das Produkt wird ohne Kategorie importiert · ebenso eine Kategorie, deren Slug länger als 255 Zeichen wird
+
+**EAN-Prüfziffer:** `Gtin13` erkennt gültige Prüfziffern an bekannten EANs, auch an einer mit Prüfziffer 0 · `Gtin13` erkennt eine falsche Prüfziffer · eine Zeile mit falscher Prüfziffer wird importiert, die EAN steht unverändert in der Datenbank, und es entsteht genau eine `warning` mit `field = 'ean'`, der EAN in `value` und einer Meldung ohne die richtige Prüfziffer · zwei Zeilen mit falscher Prüfziffer ergeben zwei Warnungen · die Zeile zählt als `imported_rows`, die Zählergleichung geht auf · eine leere EAN und eine EAN mit gültiger Prüfziffer erzeugen keine Warnung
+
+**Blockgrenze** (Datenzeilen ohne Kopfzeile; Datenzeile *n* steht in Dateizeile *n* + 1): eine Datei mit genau `BLOCK_SIZE` Datenzeilen wird vollständig importiert, die Zählergleichung geht auf · ebenso eine mit `BLOCK_SIZE` + 1 Datenzeilen · eine Ausnahme in der letzten Datenzeile des ersten Blocks lässt kein Produkt stehen · eine Ausnahme in der ersten Datenzeile des zweiten Blocks lässt genau `BLOCK_SIZE` Produkte stehen · eine Datei nur mit Kopfzeile endet `completed`, mit allen Zählern 0
 
 **Dubletten:** zwei gültige Zeilen mit derselben SKU ergeben ein Produkt mit dem Wert der letzten Zeile plus eine Warnung mit beiden Zeilennummern · eine SKU in drei Zeilen ergibt zwei Warnungen (`rows 2 and 5`, `rows 5 and 9`) und `overwritten_rows = 2` · spätere Zeile ungültig: früherer Wert bleibt, ein `error`, keine Warnung · frühere Zeile ungültig: spätere wird importiert, ein `error`, keine Warnung · mittlere von drei Zeilen ungültig: die Warnung nennt `rows 2 and 9` · `sku-1001` und `SKU-1001` ergeben zwei Produkte und keine Dubletten-Warnung
 
