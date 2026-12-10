@@ -24,6 +24,11 @@ use Throwable;
  */
 class ProductImporter
 {
+    /**
+     * insertEntries() writes all entries of a block with one insert, and MySQL allows at most 65,535 placeholders
+     * per statement. Worst case: BLOCK_SIZE rows × 8 entries per row (an invalid row has at most 8 bad fields)
+     * × 8 columns per entry = 32,000 at 500. The limit is exceeded from 1,024 on: 1,024 × 8 × 8 = 65,536.
+     */
     public const int BLOCK_SIZE = 500;
 
     /**

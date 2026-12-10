@@ -346,6 +346,8 @@ Grund: Würde der Job den Lauf anlegen, wäre `pending` von keinem Codeweg errei
 
 Tests benutzen überall `ProductImporter::BLOCK_SIZE`, nie die Zahl 500. Einen Test auf `BLOCK_SIZE === 500` gibt es **bewusst nicht**: Er prüft keine Beziehung und kein Verhalten, er wiederholt nur eine Zeile Code in einer zweiten Datei. Anders beim Test auf `retry_after > $timeout`: Dort stehen zwei unabhängige Werte aus zwei Dateien in einer Beziehung, die kaputtgehen kann, ohne dass es jemand merkt.
 
+**Obergrenze der Blockgröße: 1.023.** Die Einträge eines Blocks gehen mit einem einzigen `insert` an MySQL, und das erlaubt höchstens 65.535 Platzhalter pro Abfrage. Im schlimmsten Fall sind es Zeilen × 8 Einträge je Zeile × 8 Spalten, ab 1.024 Zeilen also 65.536. Dafür gibt es **keinen Test, sondern einen Kommentar an `BLOCK_SIZE`** mit dieser Rechnung. Der Unterschied zum `retry_after`-Test: Dort stehen zwei Werte in zwei Dateien, und kein Kommentar erreicht beide. Hier steht die Grenze genau an der Zeile, die jemand ändern müsste.
+
 **Logik im Service.** `App\Services\ProductImporter` enthält die Importlogik, auch das Anlegen eines Laufs (`createRun()`) und das Scheitern eines Jobs (`markAsFailed()`). Der Artisan-Befehl und `ImportProductsJob` rufen sie nur auf und enthalten selbst keine Fachlogik.
 
 **CI: PHP 8.4 mit den Erweiterungen `intl`, `mbstring` und `pdo_mysql`, Datenbank MySQL 8 als `services:`-Block mit Healthcheck.** Dieselbe PHP-Version und dieselbe Datenbank wie lokal. Nicht gegen SQLite testen: ein Test, der gegen SQLite grün und gegen MySQL rot ist, ist schlimmer als gar kein Test.
