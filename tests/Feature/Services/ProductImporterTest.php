@@ -153,7 +153,7 @@ it('fails the run with an entry in line 0 when the encoding is not supported, wi
 
 it('fails the run for a path over 255 characters and keeps its end, marked as incomplete, without reporting it as a bug', function () {
     Exceptions::fake();
-    $path = str_repeat('a/', 150).'products.csv';
+    $path = temporaryCsvDirectory().'/'.str_repeat('a/', 150).'products.csv';
 
     $run = importFile($path)->fresh();
     $entry = $run->importErrors->first();
@@ -171,13 +171,75 @@ it('fails the run for a path over 255 characters and keeps its end, marked as in
 });
 
 it('measures the path length in characters, not bytes', function () {
-    // 213 characters, but 413 bytes: strlen() would reject it as too long.
-    $path = str_repeat('ä', 200).'/products.csv';
+    // An absolute path of exactly 250 characters; every ä takes two bytes, so it is far beyond 255 bytes.
+    $directory = temporaryCsvDirectory().'/';
+    $path = $directory.str_repeat('ä', 250 - mb_strlen($directory) - mb_strlen('/products.csv')).'/products.csv';
+
+    expect(mb_strlen($path))->toBe(250)
+        ->and(strlen($path))->toBeGreaterThan(ProductImporter::MAX_FILENAME_LENGTH);
 
     $run = importFile($path)->fresh();
 
+    // Not rejected as too long: it gets as far as reading the file, which does not exist.
     expect($run->filename)->toBe($path)
+        ->and($run->importErrors)->toHaveCount(1)
         ->and($run->importErrors->first()->message)->toContain('does not exist or is not readable');
+});
+
+it('stores a relative path as an absolute path, even when the file does not exist', function () {
+    $run = importFile('does_not_exist.csv')->fresh();
+
+    expect($run->filename)->toBe(getcwd().DIRECTORY_SEPARATOR.'does_not_exist.csv')
+        ->and($run->status)->toBe(ImportStatus::Failed);
+});
+
+it('keeps an absolute path as it is', function () {
+    $path = fixturePath('products_valid.csv');
+
+    expect(app(ProductImporter::class)->createRun($path)->filename)->toBe($path);
+});
+
+it('creates a pending run that has not started yet', function () {
+    $run = app(ProductImporter::class)->createRun(fixturePath('products_valid.csv'))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Pending)
+        ->and($run->started_at)->toBeNull()
+        ->and($run->finished_at)->toBeNull()
+        ->and($run->total_rows)->toBe(0)
+        ->and(Product::query()->count())->toBe(0);
+});
+
+it('processes a pending run created earlier, reading the file from the run', function () {
+    $importer = app(ProductImporter::class);
+    $run = $importer->createRun(fixturePath('products_windows1252.csv'));
+
+    $run = $importer->processRun($run, 'windows-1252')->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Completed)
+        ->and($run->started_at)->not->toBeNull()
+        ->and($run->total_rows)->toBe(3)
+        ->and(Product::query()->where('sku', 'SKU-2001')->value('name'))->toBe('Küchenwaage');
+});
+
+it('fails a run with a too long path already in createRun, so it never becomes pending', function () {
+    $run = app(ProductImporter::class)->createRun(temporaryCsvDirectory().'/'.str_repeat('a/', 150).'products.csv')->fresh();
+
+    // Never started, but finished: the run was rejected before it could begin.
+    expect($run->status)->toBe(ImportStatus::Failed)
+        ->and($run->started_at)->toBeNull()
+        ->and($run->finished_at)->not->toBeNull()
+        ->and($run->importErrors)->toHaveCount(1);
+});
+
+it('returns a run that is not pending unchanged instead of processing it again', function () {
+    $importer = app(ProductImporter::class);
+    $run = $importer->import(fixturePath('products_valid.csv'));
+    $before = $run->fresh()->toArray();
+
+    $importer->processRun($run);
+
+    expect($run->fresh()->toArray())->toBe($before)
+        ->and(ImportError::query()->count())->toBe(0);
 });
 
 it('keeps the entry in line 0 and the committed blocks when an exception aborts the run inside a block', function () {

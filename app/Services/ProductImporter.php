@@ -67,18 +67,50 @@ class ProductImporter
     public function __construct(private readonly ProductRowValidator $validator) {}
 
     /**
-     * Never throws: every abort ends as a failed run with an entry in line 0.
+     * Creates a run and processes it right away. Never throws: every abort ends as a failed run with an entry in line 0.
      */
     public function import(string $path, string $encoding = 'UTF-8'): ImportRun
     {
+        return $this->processRun($this->createRun($path), $encoding);
+    }
+
+    /**
+     * Creates a pending run whose filename is the complete absolute path, so processRun() can read the file
+     * from the run alone, even in a queue worker with a different working directory.
+     * A path too long for the column cannot be kept complete, so that run is failed at once.
+     */
+    public function createRun(string $path): ImportRun
+    {
+        $absolutePath = $this->absolutePath($path);
+
+        if (mb_strlen($absolutePath) <= self::MAX_FILENAME_LENGTH) {
+            return ImportRun::create(['filename' => $absolutePath, 'status' => ImportStatus::Pending]);
+        }
+
         $run = ImportRun::create([
-            'filename' => $this->fitIntoFilenameColumn($path),
-            'status' => ImportStatus::Running,
-            'started_at' => now(),
+            'filename' => $this->fitIntoFilenameColumn($absolutePath),
+            'status' => ImportStatus::Pending,
         ]);
+        $this->addFileError($run, 'The file path must not exceed 255 characters.', $absolutePath);
+
+        return $this->finish($run, ImportStatus::Failed);
+    }
+
+    /**
+     * Imports the file of a pending run. A run that is not pending is returned unchanged:
+     * it has either failed in createRun() or been processed already.
+     * Never throws: every abort ends as a failed run with an entry in line 0.
+     */
+    public function processRun(ImportRun $run, string $encoding = 'UTF-8'): ImportRun
+    {
+        if ($run->status !== ImportStatus::Pending) {
+            return $run;
+        }
+
+        $run->update(['status' => ImportStatus::Running, 'started_at' => now()]);
 
         try {
-            $status = $this->importFile($run, $path, $encoding);
+            $status = $this->importFile($run, $run->filename, $encoding);
         } catch (Throwable $exception) {
             report($exception);
 
@@ -94,12 +126,6 @@ class ProductImporter
 
     private function importFile(ImportRun $run, string $path, string $encoding): ImportStatus
     {
-        if (mb_strlen($path) > self::MAX_FILENAME_LENGTH) {
-            $this->addFileError($run, 'The file path must not exceed 255 characters.', $path);
-
-            return ImportStatus::Failed;
-        }
-
         try {
             $reader = ProductCsvReader::open($path, $encoding);
         } catch (InvalidArgumentException|RuntimeException $exception) {
@@ -379,10 +405,27 @@ class ProductImporter
      */
     private function fitIntoFilenameColumn(string $path): string
     {
-        if (mb_strlen($path) <= self::MAX_FILENAME_LENGTH) {
+        return '...'.mb_substr($path, -(self::MAX_FILENAME_LENGTH - 3));
+    }
+
+    /**
+     * Puts the working directory in front of a relative path. Not realpath(): it returns false for a missing file,
+     * and then the report would have no path to name.
+     */
+    private function absolutePath(string $path): string
+    {
+        // Absolute: "/data/x.csv" on Unix, "C:\data\x.csv" or "C:/data/x.csv" on Windows, "\\server\x.csv" as UNC path.
+        if (preg_match('#^([A-Za-z]:)?[/\\\\]#', $path)) {
             return $path;
         }
 
-        return '...'.mb_substr($path, -(self::MAX_FILENAME_LENGTH - 3));
+        $workingDirectory = getcwd();
+
+        // Without a working directory the path stays as it is; reading it then fails with an entry in line 0.
+        if ($workingDirectory === false) {
+            return $path;
+        }
+
+        return $workingDirectory.DIRECTORY_SEPARATOR.$path;
     }
 }
