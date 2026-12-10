@@ -368,7 +368,12 @@ Tests benutzen überall `ProductImporter::BLOCK_SIZE`, nie die Zahl 500. Einen T
 
 | Datum | Umgebung | PHP | MySQL | Zeilen | Lauf | Laufzeit | Spitzenspeicher |
 |---|---|---|---|---|---|---|---|
-| (noch keine Messung) | | | | | | | |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 10.000 | leer | 19,1 s | 36,0 MB |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 10.000 | Update | 13,1 s | 36,0 MB |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 50.000 | leer | 126,2 s | 42,0 MB |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 50.000 | Update | 60,7 s | 42,0 MB |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 100.000 | leer | 213,2 s | 46,0 MB |
+| 2026-12-10 | lokal | 8.4.27 | 8.0.41 | 100.000 | Update | 134,2 s | 48,0 MB |
 
 Umgebung ist `lokal` oder `CI`. Lauf ist `leer` (erste Einfügung) oder `Update` (dieselbe Datei noch einmal).
 
