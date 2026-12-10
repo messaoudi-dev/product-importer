@@ -299,6 +299,75 @@ it('rolls back the products of the aborted block, not only its counters', functi
         ->and($run->importErrors()->where('line_number', 0)->count())->toBe(1);
 });
 
+/**
+ * Makes writing the product of the given data row throw. Data row n is SKU-n in writeCsvWithRows(), in file line n + 1.
+ */
+function failWhenWritingDataRow(int $dataRow): void
+{
+    Product::creating(function (Product $product) use ($dataRow): void {
+        if ($product->sku === "SKU-{$dataRow}") {
+            throw new RuntimeException("Simulated failure in data row {$dataRow}.");
+        }
+    });
+}
+
+it('imports a file with exactly BLOCK_SIZE data rows completely', function () {
+    $run = importFile(writeCsvWithRows(ProductImporter::BLOCK_SIZE))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Completed)
+        ->and($run->total_rows)->toBe(ProductImporter::BLOCK_SIZE)
+        ->and($run->imported_rows)->toBe(ProductImporter::BLOCK_SIZE)
+        ->and($run->total_rows)->toBe($run->imported_rows + $run->failed_rows + $run->overwritten_rows)
+        ->and(Product::query()->count())->toBe(ProductImporter::BLOCK_SIZE);
+});
+
+it('imports a file with BLOCK_SIZE + 1 data rows completely', function () {
+    $run = importFile(writeCsvWithRows(ProductImporter::BLOCK_SIZE + 1))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Completed)
+        ->and($run->total_rows)->toBe(ProductImporter::BLOCK_SIZE + 1)
+        ->and($run->imported_rows)->toBe(ProductImporter::BLOCK_SIZE + 1)
+        ->and($run->total_rows)->toBe($run->imported_rows + $run->failed_rows + $run->overwritten_rows)
+        ->and(Product::query()->count())->toBe(ProductImporter::BLOCK_SIZE + 1);
+});
+
+it('keeps no product when the last data row of the first block fails', function () {
+    Exceptions::fake();
+    failWhenWritingDataRow(ProductImporter::BLOCK_SIZE);
+
+    $run = importFile(writeCsvWithRows(ProductImporter::BLOCK_SIZE + 1))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Failed)
+        ->and(Product::query()->count())->toBe(0)
+        ->and($run->total_rows)->toBe(0)
+        ->and($run->imported_rows)->toBe(0);
+});
+
+it('keeps exactly the first block when the first data row of the second block fails', function () {
+    Exceptions::fake();
+    failWhenWritingDataRow(ProductImporter::BLOCK_SIZE + 1);
+
+    $run = importFile(writeCsvWithRows(ProductImporter::BLOCK_SIZE + 1))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Failed)
+        ->and(Product::query()->count())->toBe(ProductImporter::BLOCK_SIZE)
+        ->and(Product::query()->where('sku', 'SKU-'.ProductImporter::BLOCK_SIZE)->exists())->toBeTrue()
+        ->and($run->total_rows)->toBe(ProductImporter::BLOCK_SIZE)
+        ->and($run->imported_rows)->toBe(ProductImporter::BLOCK_SIZE);
+});
+
+it('completes a file with a header and no data row, with all counters at 0', function () {
+    $run = importFile(writeCsvWithRows(0))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Completed)
+        ->and($run->total_rows)->toBe(0)
+        ->and($run->imported_rows)->toBe(0)
+        ->and($run->failed_rows)->toBe(0)
+        ->and($run->overwritten_rows)->toBe(0)
+        ->and($run->warning_count)->toBe(0)
+        ->and($run->importErrors)->toBeEmpty();
+});
+
 it('writes valid rows as products with converted values', function () {
     importFile(fixturePath('products_valid.csv'));
 
@@ -508,12 +577,13 @@ it('finds a duplicate SKU whose rows are in different blocks', function () {
         $lines[] = "SKU-{$row};Produkt {$row};9,99;5";
     }
 
-    // Line 502, the first row of the second block, repeats the SKU of line 2.
+    // File line BLOCK_SIZE + 2, the first data row of the second block, repeats the SKU of line 2.
     $lines[] = 'SKU-1;Produkt neu;9,99;5';
+    $repeatingLine = ProductImporter::BLOCK_SIZE + 2;
 
     $run = importFile(writeCsv($lines))->fresh();
 
-    expect(warningMessages($run))->toBe(['SKU-1 appears more than once (rows 2 and 502); row 502 was kept.'])
+    expect(warningMessages($run))->toBe(["SKU-1 appears more than once (rows 2 and {$repeatingLine}); row {$repeatingLine} was kept."])
         ->and($run->overwritten_rows)->toBe(1)
         ->and(Product::query()->where('sku', 'SKU-1')->value('name'))->toBe('Produkt neu');
 });
