@@ -30,4 +30,28 @@ class ImportRunFactory extends Factory
             'finished_at' => null,
         ];
     }
+
+    /**
+     * A run that went through to the end, possibly with rejected rows.
+     */
+    public function completed(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'status' => ImportStatus::Completed,
+            'started_at' => now()->subMinute(),
+            'finished_at' => now(),
+        ]);
+    }
+
+    /**
+     * A run that was aborted, e.g. because a required column is missing.
+     */
+    public function failed(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'status' => ImportStatus::Failed,
+            'started_at' => now()->subMinute(),
+            'finished_at' => now(),
+        ]);
+    }
 }
