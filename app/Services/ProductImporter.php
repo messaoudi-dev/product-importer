@@ -69,7 +69,10 @@ class ProductImporter
 
     private int $overwrittenRows = 0;
 
-    public function __construct(private readonly ProductRowValidator $validator) {}
+    public function __construct(
+        private readonly ProductRowValidator $validator,
+        private readonly Gtin13 $gtin13,
+    ) {}
 
     /**
      * Creates a run and processes it right away. Never throws: every abort ends as a failed run with an entry in line 0.
@@ -243,6 +246,7 @@ class ProductImporter
         $attributes = $result->attributes;
         $sku = $attributes['sku'];
         $categoryId = $this->categoryIdFor($result->categoryName, $lineNumber, $entries);
+        $this->checkEanCheckDigit($attributes['ean'], $lineNumber, $entries);
 
         if (isset($this->lastKeptLineBySku[$sku])) {
             $previousLineNumber = $this->lastKeptLineBySku[$sku];
@@ -263,6 +267,25 @@ class ProductImporter
 
         $this->importedRows++;
         $this->lastKeptLineBySku[$sku] = $lineNumber;
+    }
+
+    /**
+     * A wrong check digit only warns: the row is imported and the EAN stored as it is, so the warnings are the list
+     * of EANs to ask the supplier about. One warning per row, not per run: every row is another product.
+     * The message does not name the expected digit: it shows only that one of the 13 digits is wrong, not which.
+     *
+     * @param  list<RowEntry>  $entries
+     */
+    private function checkEanCheckDigit(?string $ean, int $lineNumber, array &$entries): void
+    {
+        if ($ean === null || $this->gtin13->hasValidCheckDigit($ean)) {
+            return;
+        }
+
+        $entries[] = $this->rowEntry($lineNumber, ImportLevel::Warning, 'ean', $ean, sprintf(
+            'The EAN "%s" has an invalid check digit; the product was imported anyway.',
+            $ean,
+        ));
     }
 
     /**

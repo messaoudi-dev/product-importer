@@ -504,6 +504,62 @@ it('imports a row without a category when the slug would be longer than 255 char
         ->and($run->imported_rows)->toBe(1);
 });
 
+it('imports a row with a wrong EAN check digit, keeps the EAN as it is and warns', function () {
+    $run = importFile(writeCsv(['SKU-1;Becher;1,00;1;4006381333932'], 'sku;name;price;stock;ean'))->fresh();
+
+    $warning = $run->importErrors()->sole();
+
+    expect(Product::query()->where('sku', 'SKU-1')->value('ean'))->toBe('4006381333932')
+        ->and($warning->level)->toBe(ImportLevel::Warning)
+        ->and($warning->line_number)->toBe(2)
+        ->and($warning->field)->toBe('ean')
+        ->and($warning->value)->toBe('4006381333932')
+        // Without the expected digit: it would suggest fixing the last digit, whichever digit was mistyped.
+        ->and($warning->message)->toBe('The EAN "4006381333932" has an invalid check digit; the product was imported anyway.');
+});
+
+it('counts a row with a wrong EAN check digit as imported and keeps the counters balanced', function () {
+    $run = importFile(writeCsv(['SKU-1;Becher;1,00;1;4006381333932', 'SKU-2;Teller;1,00;1;'], 'sku;name;price;stock;ean'))->fresh();
+
+    expect($run->status)->toBe(ImportStatus::Completed)
+        ->and($run->imported_rows)->toBe(2)
+        ->and($run->failed_rows)->toBe(0)
+        ->and($run->total_rows)->toBe($run->imported_rows + $run->failed_rows + $run->overwritten_rows)
+        ->and($run->warning_count)->toBe(1);
+});
+
+it('warns once per row for a wrong EAN check digit, even for the same EAN', function () {
+    $run = importFile(writeCsv([
+        'SKU-1;Becher;1,00;1;4006381333932',
+        'SKU-2;Teller;1,00;1;4006381333932',
+    ], 'sku;name;price;stock;ean'))->fresh();
+
+    expect($run->importErrors()->where('field', 'ean')->orderBy('line_number')->pluck('line_number')->all())->toBe([2, 3])
+        ->and($run->warning_count)->toBe(2);
+});
+
+it('does not warn for an empty EAN or one with a valid check digit', function () {
+    $run = importFile(writeCsv([
+        'SKU-1;Becher;1,00;1;',
+        'SKU-2;Teller;1,00;1;4006381333931',
+        'SKU-3;Schale;1,00;1;4006381333900',
+    ], 'sku;name;price;stock;ean'))->fresh();
+
+    expect($run->importErrors)->toBeEmpty()
+        ->and($run->imported_rows)->toBe(3);
+});
+
+it('keeps the EAN warning of a row that a later duplicate overwrites', function () {
+    $run = importFile(writeCsv([
+        'SKU-1;Becher A;1,00;1;4006381333932',
+        'SKU-1;Becher B;1,00;1;4006381333931',
+    ], 'sku;name;price;stock;ean'))->fresh();
+
+    expect($run->importErrors()->where('field', 'ean')->sole()->line_number)->toBe(2)
+        ->and(Product::query()->sole()->ean)->toBe('4006381333931')
+        ->and($run->warning_count)->toBe(2);
+});
+
 it('keeps the last of two valid rows with the same SKU and warns with both line numbers', function () {
     $run = importFile(writeCsv(['SKU-1;Becher A;10,00;1', 'SKU-1;Becher B;11,00;2']))->fresh();
 
