@@ -4,10 +4,14 @@ namespace App\Services;
 
 use App\Enums\ImportLevel;
 use App\Enums\ImportStatus;
+use App\Models\Category;
+use App\Models\ImportError;
 use App\Models\ImportRun;
+use App\Models\Product;
 use Generator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -15,6 +19,8 @@ use Throwable;
 /**
  * Imports a product CSV file into the database and records every problem in import_errors.
  * The Artisan command and the queued job only call import(); all import logic lives here.
+ *
+ * @phpstan-type RowEntry array{line_number: int, field: ?string, value: ?string, level: ImportLevel, message: string}
  */
 class ProductImporter
 {
@@ -24,6 +30,41 @@ class ProductImporter
      * The length of import_runs.filename. Every column we write to is protected against overflow.
      */
     public const int MAX_FILENAME_LENGTH = 255;
+
+    /**
+     * The length of categories.slug.
+     */
+    public const int MAX_SLUG_LENGTH = 255;
+
+    /**
+     * SKU => line number of the row that was kept last. Lives for the whole run, not one block,
+     * so a duplicate is found even when its rows are in different blocks. Holds no row data.
+     *
+     * @var array<string, int>
+     */
+    private array $lastKeptLineBySku = [];
+
+    /**
+     * @var array<string, Category>
+     */
+    private array $categoriesBySlug = [];
+
+    /**
+     * Category spellings that already have a warning in this run: a property of the file, warned once.
+     *
+     * @var array<string, true>
+     */
+    private array $warnedCategoryNames = [];
+
+    private int $totalRows = 0;
+
+    private int $importedRows = 0;
+
+    private int $failedRows = 0;
+
+    private int $overwrittenRows = 0;
+
+    public function __construct(private readonly ProductRowValidator $validator) {}
 
     /**
      * Never throws: every abort ends as a failed run with an entry in line 0.
@@ -88,18 +129,218 @@ class ProductImporter
 
     private function importRows(ImportRun $run, ProductCsvReader $reader): void
     {
-        $totalRows = 0;
+        // Run state starts empty for every run, even if this instance is used twice.
+        $this->lastKeptLineBySku = [];
+        $this->categoriesBySlug = [];
+        $this->warnedCategoryNames = [];
+        $this->totalRows = $this->importedRows = $this->failedRows = $this->overwrittenRows = 0;
+
         $blocks = LazyCollection::make(fn (): Generator => $reader->rows())->chunk(self::BLOCK_SIZE);
 
         foreach ($blocks as $block) {
             // One transaction per block, not per run: an abort rolls back only the current block,
             // and the stored counters always belong to the blocks that were committed.
-            DB::transaction(function () use ($run, $block, &$totalRows): void {
-                $totalRows += $block->count();
-
-                $run->update(['total_rows' => $totalRows]);
-            });
+            DB::transaction(fn () => $this->importBlock($run, $block->all()));
         }
+    }
+
+    /**
+     * @param  array<int, array<string, string>>  $rows  records keyed by line number
+     */
+    private function importBlock(ImportRun $run, array $rows): void
+    {
+        $results = array_map(fn (array $row): RowValidationResult => $this->validator->validate($row), $rows);
+
+        $this->loadCategories($results);
+
+        /** @var list<RowEntry> $entries */
+        $entries = [];
+
+        foreach ($results as $lineNumber => $result) {
+            $this->totalRows++;
+
+            if (! $result->isValid()) {
+                foreach ($result->errors as $error) {
+                    $entries[] = $this->rowEntry($lineNumber, ImportLevel::Error, $error['field'], $error['value'], $error['message']);
+                }
+
+                // Counts rows, not entries: a row with three errors is one failed row.
+                $this->failedRows++;
+
+                continue;
+            }
+
+            $this->importRow($lineNumber, $result, $entries);
+        }
+
+        $this->insertEntries($run, $entries);
+
+        $run->update([
+            'total_rows' => $this->totalRows,
+            'imported_rows' => $this->importedRows,
+            'failed_rows' => $this->failedRows,
+            'overwritten_rows' => $this->overwrittenRows,
+        ]);
+    }
+
+    /**
+     * @param  list<RowEntry>  $entries
+     */
+    private function importRow(int $lineNumber, RowValidationResult $result, array &$entries): void
+    {
+        $attributes = $result->attributes;
+        $sku = $attributes['sku'];
+        $categoryId = $this->categoryIdFor($result->categoryName, $lineNumber, $entries);
+
+        if (isset($this->lastKeptLineBySku[$sku])) {
+            $previousLineNumber = $this->lastKeptLineBySku[$sku];
+            $entries[] = $this->rowEntry($lineNumber, ImportLevel::Warning, 'sku', $sku, sprintf(
+                '%s appears more than once (rows %d and %d); row %d was kept.',
+                $sku,
+                $previousLineNumber,
+                $lineNumber,
+                $lineNumber,
+            ));
+
+            // The earlier row moves from imported to overwritten; this row is counted as imported below.
+            $this->importedRows--;
+            $this->overwrittenRows++;
+        }
+
+        Product::updateOrCreate(['sku' => $sku], [...$attributes, 'category_id' => $categoryId]);
+
+        $this->importedRows++;
+        $this->lastKeptLineBySku[$sku] = $lineNumber;
+    }
+
+    /**
+     * Loads the categories of all valid rows in this block that are not cached yet, with a single query.
+     *
+     * @param  array<int, RowValidationResult>  $results
+     */
+    private function loadCategories(array $results): void
+    {
+        $missingSlugs = [];
+
+        foreach ($results as $result) {
+            if (! $result->isValid() || $result->categoryName === null) {
+                continue;
+            }
+
+            $slug = $this->slugFor($result->categoryName);
+
+            if ($this->isUsableSlug($slug) && ! isset($this->categoriesBySlug[$slug])) {
+                $missingSlugs[$slug] = $slug;
+            }
+        }
+
+        if ($missingSlugs === []) {
+            return;
+        }
+
+        foreach (Category::query()->whereIn('slug', array_values($missingSlugs))->get() as $category) {
+            $this->categoriesBySlug[$category->slug] = $category;
+        }
+    }
+
+    /**
+     * Finds the category by slug or creates it. Returns null if the row has no usable category.
+     *
+     * @param  list<RowEntry>  $entries
+     */
+    private function categoryIdFor(?string $name, int $lineNumber, array &$entries): ?int
+    {
+        if ($name === null) {
+            return null;
+        }
+
+        $slug = $this->slugFor($name);
+
+        // A product without a category is still a valid product, so an unusable slug only warns.
+        if (! $this->isUsableSlug($slug)) {
+            $this->warnOncePerCategoryName($name, $lineNumber, sprintf(
+                'Category "%s" does not produce a usable slug; the product was imported without a category.',
+                $name,
+            ), $entries);
+
+            return null;
+        }
+
+        // Not found by loadCategories(), so it does not exist yet: the first spelling in the file names it.
+        $category = $this->categoriesBySlug[$slug] ??= Category::create(['name' => $name, 'slug' => $slug]);
+
+        if ($category->name !== $name) {
+            $this->warnOncePerCategoryName($name, $lineNumber, sprintf(
+                'Category "%s" matched existing category "%s" (slug %s); the existing name was kept.',
+                $name,
+                $category->name,
+                $slug,
+            ), $entries);
+        }
+
+        return $category->id;
+    }
+
+    /**
+     * @param  list<RowEntry>  $entries
+     */
+    private function warnOncePerCategoryName(string $name, int $lineNumber, string $message, array &$entries): void
+    {
+        if (isset($this->warnedCategoryNames[$name])) {
+            return;
+        }
+
+        $this->warnedCategoryNames[$name] = true;
+        $entries[] = $this->rowEntry($lineNumber, ImportLevel::Warning, 'category', $name, $message);
+    }
+
+    /**
+     * 'de' turns "Küche" and "Kueche" into the same slug and keeps "Kuche" apart.
+     */
+    private function slugFor(string $categoryName): string
+    {
+        return Str::slug($categoryName, '-', 'de');
+    }
+
+    private function isUsableSlug(string $slug): bool
+    {
+        return $slug !== '' && mb_strlen($slug) <= self::MAX_SLUG_LENGTH;
+    }
+
+    /**
+     * @return RowEntry
+     */
+    private function rowEntry(int $lineNumber, ImportLevel $level, ?string $field, ?string $value, string $message): array
+    {
+        return [
+            'line_number' => $lineNumber,
+            'field' => $field,
+            'value' => $value,
+            'level' => $level,
+            'message' => $message,
+        ];
+    }
+
+    /**
+     * One insert per block instead of one per entry. insert() bypasses casts and timestamps, so both are set here.
+     *
+     * @param  list<RowEntry>  $entries
+     */
+    private function insertEntries(ImportRun $run, array $entries): void
+    {
+        if ($entries === []) {
+            return;
+        }
+
+        $now = now();
+
+        ImportError::insert(array_map(fn (array $entry): array => [
+            ...$entry,
+            'import_run_id' => $run->id,
+            'level' => $entry['level']->value,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], $entries));
     }
 
     private function finish(ImportRun $run, ImportStatus $status): ImportRun

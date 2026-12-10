@@ -1,0 +1,9 @@
+sku;name;price;stock
+SKU-1001;Becher A;10,00;1
+SKU-2001;Teller A;5,00;1
+SKU-3001;Schale;7,00;1
+SKU-1001;Becher B;11,00;2
+SKU-4001;Glas;abc;1
+SKU-2001;Teller B;6,00;2
+SKU-5001;Tasse;4,00;1
+SKU-1001;Becher C;12,00;3

@@ -31,4 +31,14 @@ class ProductFactory extends Factory
             'active' => true,
         ];
     }
+
+    /**
+     * A product without a category, without creating a random category on the side.
+     */
+    public function withoutCategory(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'category_id' => null,
+        ]);
+    }
 }
