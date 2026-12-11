@@ -28,9 +28,9 @@ verleitet dazu, sich auf etwas zu verlassen, das es nicht leistet.
 
 - **Kein Frontend, keine Benutzerverwaltung, keine Shop-Anbindung.**
   Der Importer ist ein Artisan-Befehl.
-- **Die Blockgröße darf 1.023 nicht überschreiten.** Die Einträge
-  eines Blocks gehen mit einem einzigen `insert` an MySQL, und das
-  erlaubt höchstens 65.535 Platzhalter.
+- **Die Blockgröße darf 1.023 nicht überschreiten.** Die Fehler- und
+  Warnungseinträge eines Blocks gehen mit einem einzigen `insert` an
+  MySQL, und das erlaubt höchstens 65.535 Platzhalter.
 - **Ab etwa 800.000 Zeilen wird das Zeitlimit des Jobs eng** (siehe
   Leistung).
 - **Die EAN-Prüfziffer findet nicht jeden Zahlendreher.** Zwei
